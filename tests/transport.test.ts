@@ -9,6 +9,7 @@ import { cleanBackends, connect, readUrlBackend, reconnect, removeBackend, saveB
 import { useSettings } from '@/stores/settings';
 import { useTraffic } from '@/stores/traffic';
 import { axisStep } from '@/ui/charts';
+import { useConfirm } from '@/ui/toast';
 
 class Socket {
   static made: Socket[] = [];
@@ -127,6 +128,11 @@ describe('the setup screen', () => {
     await type(0, 'b:2'); await type(1, 'key '); await send();
     expect(box.querySelector('form')).toBeNull(); expect(box.querySelector('[role=alert]')).not.toBeNull(); expect(button('Edit')).toBeDefined();
     expect(useSession.getState().backends.map((b) => [b.url, b.secret])).toEqual([['http://a:1', ''], ['http://b:2', 'key']]); expect(asked[0]!.auth).toBe('Bearer key');
+  });
+  it('says what goes away with a removed core', async () => {
+    add(); await open(); const ask = async (sync: boolean) => { useSettings.setState({ sync }); await act(async () => { box.querySelector<HTMLElement>('[aria-label="Delete: A"]')!.click(); }); const { req } = useConfirm.getState(); await act(async () => { req!.resolve(false); }); return req!.body!; };
+    for (const sync of [true, false]) { const body = await ask(sync); expect(body).toContain('history can no longer be opened'); expect(body.includes('Device names')).toBe(!sync); }
+    expect(useSession.getState().backends).toHaveLength(1);
   });
   it('does not connect after the form was left', async () => {
     add(); await open(); await click('Another core'); let go!: (r: Response) => void; answer = () => new Promise((ok) => { go = ok; });
