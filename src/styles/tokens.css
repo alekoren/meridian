@@ -1,0 +1,57 @@
+/* Meridian design tokens. Nautical-chart logic: calm paper/graphite surfaces, one ink accent,
+   and signal colours that only ever mean state (good / fair / poor / down). */
+@font-face { font-family: 'Onest'; font-weight: 100 900; font-display: swap; src: url('@fontsource-variable/onest/files/onest-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: 'Onest'; font-weight: 100 900; font-display: swap; src: url('@fontsource-variable/onest/files/onest-cyrillic-wght-normal.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 100 800; font-display: swap; src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F, U+2191, U+2193, U+2212; }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 100 800; font-display: swap; src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-wght-normal.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+/* Windows has no flag glyphs: this font covers only regional indicators. */
+@font-face { font-family: 'Flags'; font-display: swap; src: url('./TwemojiCountryFlags.woff2') format('woff2'); unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E, U+E0073-E0074, U+E0077, U+E007F; }
+
+:root {
+  --font: 'Flags', 'Onest', system-ui, sans-serif;
+  --mono: 'Flags', 'JetBrains Mono', ui-monospace, monospace;
+
+  --fs-xs: 0.75rem; --fs-sm: 0.8125rem; --fs-md: 0.875rem; --fs-lg: 1rem; --fs-xl: 1.25rem; --fs-2xl: 1.625rem;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+  --r-sm: 6px; --r-md: 9px; --r-lg: 14px; --r-full: 999px;
+  --ctl: 34px;            /* control height; grows to 44px on coarse pointers */
+  --nav-w: 216px; --nav-rail: 60px; --topbar: 56px; --tabbar: 58px;
+  --ease: cubic-bezier(.2, .8, .2, 1); --t: 160ms var(--ease);
+  --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px);
+  --z-sticky: 5; --z-nav: 20; --z-sheet: 40; --z-pop: 50; --z-toast: 60;
+}
+@media (pointer: coarse) { :root { --ctl: 44px; } }
+
+:root, [data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f2ee; --surface: #fcfbf9; --surface-2: #f6f5f1; --sunken: #eae8e2; --raised: #ffffff;
+  --line: rgb(40 38 30 / .11); --line-2: rgb(40 38 30 / .2);
+  --text: #1f211f; --muted: #5d605b; --faint: #656862;
+  --good: #23724a; --fair: #8a5b00; --poor: #a8420c; --down: #b3262e; --idle: #74776f;
+  --good-bg: #dcece1; --fair-bg: #f3e6c6; --poor-bg: #f6dfd0; --down-bg: #f5dcdb;
+  --shadow: 0 1px 2px rgb(40 36 20 / .05); --shadow-pop: 0 12px 36px rgb(40 36 20 / .18), 0 2px 6px rgb(40 36 20 / .08);
+  --scrim: rgb(30 30 26 / .38);
+  --c1: #2d62b3; --c2: #b8662a; --c3: #3d8463; --c4: #96527f; --c5: #8c7a1f; --c6: #3e8a98; --c7: #8a5a44; --c8: #6b6fae;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #101214; --surface: #181b1e; --surface-2: #1d2124; --sunken: #0b0d0e; --raised: #22272b;
+  --line: rgb(226 232 236 / .09); --line-2: rgb(226 232 236 / .18);
+  --text: #e6e8e8; --muted: #a0a7aa; --faint: #889094;
+  --good: #6cc494; --fair: #dcae4c; --poor: #e98d57; --down: #f07f7f; --idle: #868e92;
+  --good-bg: #1b3327; --fair-bg: #372d15; --poor-bg: #3a2517; --down-bg: #3d2022;
+  --shadow: none; --shadow-pop: 0 16px 48px rgb(0 0 0 / .55), 0 0 0 1px rgb(226 232 236 / .08);
+  --scrim: rgb(0 0 0 / .58);
+  --c1: #7fb0f0; --c2: #e2a06a; --c3: #7cc4a0; --c4: #d28fbb; --c5: #cfbc5c; --c6: #79c3d1; --c7: #c99a83; --c8: #a8abe6;
+}
+[data-theme='dark'][data-oled='true'] { --bg: #000; --surface: #0c0e0f; --surface-2: #121516; --sunken: #000; --raised: #181c1e; }
+
+/* accent inks */
+:root, [data-accent='ink'] { --a-l: #1f57a8; --a-d: #86b6f5; }
+[data-accent='pine'] { --a-l: #0f6b63; --a-d: #6cc9bd; }
+[data-accent='rust'] { --a-l: #a3441b; --a-d: #f0a37c; }
+[data-accent='plum'] { --a-l: #86386b; --a-d: #e2a0c9; }
+[data-accent='graphite'] { --a-l: #35393a; --a-d: #d3d9da; }
+:root, [data-theme='light'] { --accent: var(--a-l); --on-accent: #fff; }
+[data-theme='dark'] { --accent: var(--a-d); --on-accent: #0d1216; }
+:root, [data-theme] { --accent-bg: color-mix(in oklab, var(--accent) 13%, var(--surface)); --accent-line: color-mix(in oklab, var(--accent) 42%, transparent); --hover: color-mix(in oklab, var(--text) 6%, transparent); }

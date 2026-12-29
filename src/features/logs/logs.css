@@ -1,0 +1,17 @@
+.log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s3); } .log-tools .search { flex: 1 1 240px; max-width: 420px; }
+.log-check { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl); font-size: var(--fs-sm); color: var(--muted); cursor: pointer; } .log-check input { width: 17px; height: 17px; accent-color: var(--accent); }
+.log-lost { color: var(--fair); font-size: var(--fs-sm); margin-bottom: var(--s2); }
+.log-wrap { position: relative; height: calc(100dvh - var(--log-top, 200px) - var(--s10)); min-height: 280px; }
+.log-box { height: 100%; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 6px 0; }
+.log-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 10px; padding: 6px var(--s3); font-size: var(--fs-sm); line-height: 1.45; cursor: pointer; border-bottom: 1px solid var(--line); }
+.log-time { color: var(--muted); font-size: var(--fs-xs); } .log-lvl { color: var(--muted); font-size: var(--fs-xs); font-weight: 550; } .log-text { grid-column: 1 / -1; min-width: 0; font-size: var(--fs-xs); }
+.log-text a { color: inherit; text-decoration-color: var(--line-2); } .log-text a:hover, .log-full a { color: var(--accent); } .log-dev { color: var(--accent); font-family: var(--font); } .log-x { color: var(--accent); font-weight: 600; }
+.is-warning > .log-lvl { color: var(--fair); } .is-error > .log-lvl, .is-error > .log-text { color: var(--down); } .is-debug > .log-text { color: var(--muted); }
+@media (hover: hover) { .log-row:hover { background: var(--hover); } }
+@media (min-width: 700px) { .log-row { grid-template-columns: 62px 72px minmax(0, 1fr); padding: 3px var(--s4); border: 0; align-items: baseline; } .log-text { grid-column: auto; } }
+/* tiny links under a finger open the wrong thing: the row opens the line, and its links are there */
+@media (pointer: coarse) { .log-row .log-text a { pointer-events: none; text-decoration: none; } .log-full { line-height: 2; } }
+.log-jump { position: absolute; inset: auto 0 14px; display: flex; justify-content: center; align-items: center; gap: var(--s2); pointer-events: none; } .log-jump > * { pointer-events: auto; box-shadow: var(--shadow-pop); } .log-jump .badge { height: 26px; background: var(--raised); }
+.log-skel { display: grid; gap: 14px; padding: var(--s4); }
+.log-full { padding: var(--s3); background: var(--sunken); border-radius: var(--r-md); font-size: var(--fs-sm); margin-bottom: var(--s3); } .log-links { margin-top: var(--s4); display: flex; } .log-links .btn { max-width: 100%; }
+@media (max-width: 699px) { .log-wrap { height: calc(100dvh - var(--log-top, 200px) - var(--tabbar) - var(--sab) - var(--s6)); } .log-tools .seg { width: 100%; } .log-tools .search { flex-basis: 100%; max-width: none; } }

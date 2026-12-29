@@ -1,0 +1,5 @@
+.setup { min-height: 100dvh; display: grid; place-items: center; max-width: none; padding: calc(24px + var(--sat)) 20px calc(24px + var(--sab)); }
+.setup-in { width: min(400px, 100%); display: grid; gap: var(--s6); } .setup-brand { font-size: var(--fs-lg); letter-spacing: -.02em; } .setup h1 { font-size: var(--fs-2xl); }
+.setup-form { display: grid; gap: var(--s4); } .setup-form .icon-btn { margin-right: -10px; }
+.setup-err { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); background: var(--down-bg); color: var(--down); }
+.setup-list { border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--surface); } .setup-list li { padding: 4px 4px 4px 14px; border-bottom: 1px solid var(--line); } .setup-list li:last-child { border: 0; } .setup-list button.grow { display: grid; min-height: 48px; align-content: center; }

@@ -1,0 +1,28 @@
+.rul-skel { display: grid; gap: var(--s2); }
+.rul-banner, .rul-note { display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 14px; min-height: 44px; margin-bottom: var(--s2); border-radius: var(--r-md); background: var(--fair-bg); color: var(--fair); } .rul-banner .btn { color: inherit; } .rul-note { margin-bottom: var(--s3); }
+.rul-filters { display: flex; gap: var(--s2); min-width: 0; } .rul-filters .select { max-width: 190px; } .rul-shown { font-size: var(--fs-sm); }
+.rul-how { margin: 0 0 var(--s3); max-width: none; }
+.rul-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: clip; container: rul / inline-size; }
+.rul-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: var(--s2); align-items: center; padding: 11px var(--s3); border-bottom: 1px solid var(--line); cursor: pointer; }
+.rul-headrow { display: none; }
+.rul-no { color: var(--faint); font-size: var(--fs-sm); align-self: start; padding-top: 1px; }
+.rul-what { min-width: 0; display: grid; gap: 2px; text-align: left; } .rul-what b { font-weight: 550; line-height: 1.35; } .rul-what small { font-size: var(--fs-sm); color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.rul-dest { grid-column: 2; display: flex; gap: 6px; min-width: 0; margin-top: 3px; } .rul-dest i { font-style: normal; color: var(--faint); } .rul-to { min-width: 0; text-decoration: none; font-weight: 550; } .rul-to.is-block { color: var(--down); } a.rul-to:hover { text-decoration: underline; }
+.rul-hit, .rul-miss, .rul-last { font-size: var(--fs-sm); color: var(--muted); }
+.rul-hit { grid-column: 2; grid-row: 3; justify-self: start; } .rul-last { grid-column: 2; grid-row: 3; justify-self: end; } .rul-miss, .rul-d { display: none; }
+.rul-sw { grid-column: 3; grid-row: 1 / span 3; padding: 10px 2px 10px var(--s2); }
+.rul-row.is-off .rul-what b, .rul-row.is-off .rul-to, .rul-row.is-off .rul-no { opacity: .55; text-decoration: line-through; }
+@media (hover: hover) { .rul-row:not(.rul-headrow):hover { background: var(--hover); } }
+@container rul (max-width: 320px) { .rul-last { grid-row: 4; justify-self: start; } }
+@container rul (min-width: 620px) {
+  .rul-row { grid-template-columns: 34px minmax(0, 1fr) 160px 72px 96px 44px; padding: 8px var(--s4); } .rul-row.no-counts { grid-template-columns: 44px minmax(0, 1fr) minmax(110px, 260px) 44px; }
+  .rul-no { align-self: center; padding: 0; } .rul-dest { grid-column: 3; margin: 0; } .rul-dest i { display: none; } .rul-hit, .rul-last, .rul-miss { grid-column: auto; grid-row: auto; justify-self: end; text-align: right; } .rul-hit { color: var(--text); }
+  .rul-l { display: none; } .rul-d { display: inline; } .rul-sw { grid-column: -2; grid-row: auto; padding: 0; justify-self: end; }
+  .rul-headrow { display: grid; cursor: default; padding-block: 8px; color: var(--muted); font-size: var(--fs-xs); background: var(--surface-2); } .rul-headrow > :nth-child(n + 4) { justify-self: end; } .rul-headrow:not(.no-counts) > :nth-child(5) { display: none; }
+}
+@container rul (min-width: 860px) { .rul-row:not(.no-counts) { grid-template-columns: 52px minmax(0, 1.6fr) minmax(120px, 1fr) 92px 104px 116px 44px; column-gap: var(--s4); } .rul-miss { display: block; } .rul-headrow:not(.no-counts) > :nth-child(5) { display: block; } }
+.rul-gap { margin-top: var(--s3); } .rul-links { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
+.rul-set { display: flex; align-items: center; gap: var(--s3); padding: 11px var(--s3) 11px var(--s4); border-bottom: 1px solid var(--line); } .rul-set b { font-weight: 580; } .rul-setmeta { display: flex; flex-wrap: wrap; gap: 1px 14px; color: var(--muted); font-size: var(--fs-sm); } .rul-warn { color: var(--fair); font-size: var(--fs-sm); }
+.rul-prog .meter { width: 90px; }
+@media (max-width: 699px) { .rul-filters { display: grid; grid-template-columns: 1fr 1fr; flex: 1 1 100%; } .rul-filters .select { max-width: none; } .toolbar:has(.rul-filters) { position: static; } .rul-shown { flex-basis: 100%; } }
+@media (pointer: coarse) { .rul-setmeta a { padding: 12px 16px; margin: -12px -16px; } a.rul-to { padding: 12px 16px 12px 0; margin: -12px 0; } }
