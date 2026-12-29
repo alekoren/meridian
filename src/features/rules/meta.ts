@@ -14,8 +14,10 @@ export const typeMsgs = defineMessages({
 const CONFIG: Record<string, string> = { IPCIDR: 'IP-CIDR', SrcIPCIDR: 'SRC-IP-CIDR', IPASN: 'IP-ASN', SrcIPASN: 'SRC-IP-ASN', IPSuffix: 'IP-SUFFIX', SrcIPSuffix: 'SRC-IP-SUFFIX', GeoIP: 'GEOIP', SrcGeoIP: 'SRC-GEOIP', GeoSite: 'GEOSITE', SubRules: 'SUB-RULE', DSCP: 'DSCP', Uid: 'UID', AND: 'AND', OR: 'OR', NOT: 'NOT' };
 /** DomainSuffix -> DOMAIN-SUFFIX */
 export const configType = (t: string) => CONFIG[t] ?? t.replace(/([a-z])([A-Z])/g, '$1-$2').toUpperCase();
-/** As it is written in the config (logic rules: as the core prints them). */
-export const configLine = (r: Pick<Rule, 'type' | 'payload' | 'proxy'>) => [configType(r.type), r.payload, r.proxy].filter(Boolean).join(',');
+/** Conditions of a logic rule come as `((RuleSet,ads) && (!(Network,udp)))`; the config has `((RULE-SET,ads),((NETWORK,udp)))`. */
+const logicPayload = (p: string) => p.replace(/\(([A-Za-z]+),/g, (all, t: string) => (Object.hasOwn(typeMsgs, t) ? `(${configType(t)},` : all)).replace(/\) (?:&&|\|\|) \(/g, '),(').replace(/\(!\(/g, '((');
+/** As it is written in the config. The core does not report extra words such as no-resolve. */
+export const configLine = (r: Pick<Rule, 'type' | 'payload' | 'proxy'>) => [configType(r.type), /^(AND|OR|NOT)$/.test(r.type) ? logicPayload(r.payload) : r.payload, r.proxy].filter(Boolean).join(',');
 export const isBlock = (target: string) => /^REJECT(-DROP)?$/.test(target);
 export const neverHit = (r: Rule) => !!r.extra && r.extra.hitCount === 0;
 /** What can break when the rule is switched off. */

@@ -19,7 +19,7 @@ import { Sets } from './Sets';
 import './rules.css';
 
 const blob = new WeakMap<Rule, string>();
-const searchText = (r: RuleRow) => { let s = blob.get(r); if (s === undefined) blob.set(r, (s = `${r.index + 1} ${configLine(r)} ${r.type}`)); return s; };
+const searchText = (r: RuleRow) => { let s = blob.get(r); if (s === undefined) blob.set(r, (s = `${r.index + 1} ${configLine(r)} ${r.type} ${r.payload}`)); return s; };
 /** Epoch or zero time means "never". */
 const lastHit = (r: Rule) => { const t = r.extra?.hitCount ? Date.parse(r.extra.hitAt) : 0; return t > 0 ? t : 0; };
 
@@ -101,7 +101,9 @@ export default function RulesPage() {
 function RuleList() {
   const t = useM(m); const c = useM(common); const names = useM(typeMsgs) as Record<string, string>; const write = useCanWrite();
   const { rules, loaded, error, providers, busyRules } = useRules();
-  const [q, setQ] = useParam('q'); const [type, setType] = useState(''); const [target, setTarget] = useState(''); const [state, setState] = useUi<StateKey>('rules.state', 'all', ['all', 'never', 'off']); const [sort, setSort] = useUi<SortKey>('rules.sort', 'order', ['order', 'hits', 'recent']); const [open, setOpen] = useState<number | null>(null);
+  const [q, setQ] = useParam('q'); const [type, setType] = useState(''); const [target, setTarget] = useState(''); const [kept, keep] = useUi<StateKey>('rules.state', 'all', ['all', 'never', 'off']); const [sort, setSort] = useUi<SortKey>('rules.sort', 'order', ['order', 'hits', 'recent']); const [open, setOpen] = useState<number | null>(null);
+  // A link to certain rules must show them: the filter remembered from last time would hide them.
+  const [linked, setLinked] = useState(!!q); const state = linked ? 'all' : kept; const setState = (v: StateKey) => { setLinked(false); keep(v); };
   const dq = useDeferredValue(q); const f = useFilter(dq);
   const counts = rules.some((r) => r.extra); const canToggle = write && counts;
   const types = useMemo(() => tally(rules.map((r) => r.type)), [rules]); const targets = useMemo(() => tally(rules.map((r) => r.proxy)), [rules]);
@@ -109,7 +111,7 @@ function RuleList() {
   const entries = useMemo(() => new Map(providers.map((p) => [p.name, p.ruleCount])), [providers]);
   // Which rows are shown, and in what order, is decided when filters change, not when counters tick: rows must not jump under the finger.
   const latest = useRef(rules); latest.current = rules;
-  const shape = rules.length ? `${rules.length}|${configLine(rules[0]!)}|${configLine(rules.at(-1)!)}` : ''; const offKey = state === 'off' ? off.length : 0;
+  const shape = useMemo(() => rules.map((r) => `${r.type},${r.payload},${r.proxy}`).join('\n'), [rules]); const offKey = state === 'off' ? off.length : 0;
   const order = useMemo(() => {
     const list = latest.current.filter((r) => (!type || r.type === type) && (!target || r.proxy === target) && (state === 'all' || (state === 'never' ? neverHit(r) : r.extra?.disabled)) && f.test(searchText(r)));
     if (sort === 'hits') list.sort((a, b) => (b.extra?.hitCount ?? 0) - (a.extra?.hitCount ?? 0)); else if (sort === 'recent') list.sort((a, b) => lastHit(b) - lastHit(a));
