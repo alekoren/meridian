@@ -7,7 +7,7 @@ import { useM } from '@/i18n';
 import { bytes, clock, int, speed } from '@/lib/format';
 import { setPaused, useConnections } from '@/stores/connections';
 import { changeMode } from '@/stores/pending';
-import { delayOf, resolveLeaf, useProxies } from '@/stores/proxies';
+import { loadProxies, memberReading, resolveLeaf, testUrlOf, useProxies } from '@/stores/proxies';
 import { loadRules, useRules } from '@/stores/rules';
 import { useSession } from '@/stores/session';
 import { useSettings, useUi } from '@/stores/settings';
@@ -26,11 +26,13 @@ type Mode = 'rule' | 'global' | 'direct';
 export default function Overview() {
   const t = useM(ovw); const nav = useM(navMsgs); const status = useSession((s) => s.status); const configs = useSession((s) => s.configs); const backend = useSession((s) => s.backends.find((b) => b.id === s.activeId)); const mode = String(configs?.mode ?? 'rule').toLowerCase();
   const { overviewWidgets, overviewHidden, favorites } = useSettings((s) => s); const [edit, setEdit] = useState(false); const [chosen, setChosen] = useUi<string[] | null>('overview.groups', null);
-  const { map, groups, providers, loaded } = useProxies((s) => s); const rules = useRules((s) => s.providers); const nameOf = useDeviceName(); const paused = useConnections((s) => s.paused); const connsLoaded = useConnections((s) => s.loaded);
-  const [live, touch] = useLive(nameOf); const [now, setNow] = useState(Date.now); usePolling(() => setNow(Date.now()), 60_000);
+  const { map, nodes, index, groups, providers, loaded } = useProxies((s) => s); const rules = useRules((s) => s.providers); const nameOf = useDeviceName(); const paused = useConnections((s) => s.paused); const connsLoaded = useConnections((s) => s.loaded);
+  const [live, hold] = useLive(nameOf); const [now, setNow] = useState(Date.now); usePolling(() => setNow(Date.now()), 60_000);
   useEffect(() => { if (status === 'online' && !useRules.getState().loaded) void loadRules(); }, [status]);
+  // The light refresh in Groups brings no latency, and the warnings must not wait for the Proxies page.
+  usePolling(() => { if (!useProxies.getState().progress) void loadProxies(); }, 60_000, status === 'online');
   const shown = useMemo(() => pickGroups({ groups, hidden: (g) => { const p = map[g]; return !!p && 'hidden' in p && !!p.hidden; }, favorites, chosen, mode }), [groups, map, favorites, chosen, mode]);
-  const issues = useMemo(() => findIssues({ status, hasSecret: !backend || backend.demo ? null : !!backend.secret, providers, ruleProviders: rules, now, exits: mode === 'direct' ? [] : shown.map((g) => ({ group: g, leaf: resolveLeaf(map, g), delay: delayOf(map, g, map[g]) })) }), [status, backend, providers, rules, now, shown, map, mode]);
+  const issues = useMemo(() => findIssues({ status, hasSecret: !backend || backend.demo ? null : !!backend.secret, providers, ruleProviders: rules, now, exits: mode === 'direct' ? [] : shown.map((g) => ({ group: g, leaf: resolveLeaf(map, g), delay: memberReading({ nodes, index }, g, testUrlOf(map[g])).ms })) }), [status, backend, providers, rules, now, shown, map, nodes, index, mode]);
   const order = orderWidgets(overviewWidgets).filter((w) => !overviewHidden.includes(w));
   const busiest = live?.devices.find((d) => d.rate >= 1024); const bad = status === 'lost' || status === 'failed'; const online = live?.devices.filter((d) => d.key !== nameOf('')).length ?? 0;
   const meta = <span className="ovw-verdict"><Dot tone={bad ? 'down' : status !== 'online' ? 'idle' : issues.some((i) => i.tone === 'down') ? 'down' : issues.length ? 'fair' : 'good'} /><span>{[bad ? t.lost : status !== 'online' ? t.connecting : issues.length ? t.warn(issues.length) : t.ok, ...(status === 'online' && live ? [t.online(online), busiest ? t.most(busiest.key) : t.quiet] : [])].join(' · ')}</span></span>;
@@ -41,18 +43,22 @@ export default function Overview() {
       <PageHeader title={nav.overview} meta={meta} actions={<IconButton icon={SlidersHorizontal} label={t.setup} onClick={() => setEdit(true)} />} />
       {issues.length > 0 && <Attention issues={issues} />}
       {paused && <div className="ovw-paused"><span className="grow">{t.paused}</span><Button onClick={() => setPaused(false)}>{t.resume}</Button></div>}
-      {loaded || status !== 'idle' ? <div className="ovw-flow" onPointerDown={() => touch(true)} onPointerUp={() => touch(false)} onPointerCancel={() => touch(false)}>{order.map((w) => <div key={w} className={`ovw-w ovw-${w}`}>{widget(w)}</div>)}</div> : null}
+      {loaded || status !== 'idle' ? <div className="ovw-flow" onPointerDown={hold}>{order.map((w) => <div key={w} className={`ovw-w ovw-${w}`}>{widget(w)}</div>)}</div> : null}
       {!order.length && <Card><Empty icon={LayoutDashboard} title={t.allHidden} action={<Button onClick={() => setEdit(true)}>{t.setup}</Button>} /></Card>}
       <Arrange open={edit} onClose={() => setEdit(false)} />
     </div>
   );
 }
 const EMPTY: Live['groups'] = new Map();
-/** Shares one aggregation between all widgets. `touch(true)` holds the order while a finger is down. */
-function useLive(nameOf: (ip: string) => string): [Live | null, (v: boolean) => void] {
+/** Shares one aggregation between all widgets. `hold` keeps the order until the finger or button is up, wherever that happens. */
+function useLive(nameOf: (ip: string) => string): [Live | null, () => void] {
   const [live, setLive] = useState<Live | null>(null); const held = useRef(false);
   useEffect(() => { let last: unknown = null; const run = () => { const s = useConnections.getState(); if (!s.loaded) { last = null; setLive(null); return; } if (s.active === last) return; last = s.active; setLive((p) => aggregate(s.active, nameOf, p, held.current)); }; setLive(null); run(); return useConnections.subscribe(run); }, [nameOf]);
-  return [live, useCallback((v: boolean) => { held.current = v; }, [])];
+  return [live, useCallback(() => {
+    held.current = true;
+    const off = () => { held.current = false; removeEventListener('pointerup', off, true); removeEventListener('pointercancel', off, true); };
+    addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
+  }, [])];
 }
 
 function Attention({ issues }: { issues: Issue[] }) {
@@ -103,8 +109,8 @@ function Core({ mode, conns }: { mode: Mode; conns: number | undefined }) {
 }
 
 const TopRow = memo(function TopRow({ r, kind, max }: { r: LiveRow; kind: 'devices' | 'sites'; max: number }) {
-  const t = useM(ovw); const via = r.exit === 'DIRECT' ? t.directly : r.exit.startsWith('REJECT') ? t.blocked : r.exit; const v = r.rate || 0; const core = r.key === t.core2;
-  return <a className="ovw-top" href={kind === 'devices' ? href('connections', core ? {} : { device: r.key }) : href('connections', { host: r.key })}><span className="truncate ovw-tname" title={r.key}>{r.key}</span><b className="num">{v >= 1 ? speed(v) : bytes(r.bytes)}</b><small className="truncate muted">{kind === 'devices' ? `${via}, ${t.cs(r.conns)}` : `${via}, ${r.device}`}</small><i className="ovw-bar" aria-hidden><i style={{ transform: `scaleX(${max ? Math.min(1, v / max) : 0})` }} /></i></a>;
+  const t = useM(ovw); const via = r.exit === 'DIRECT' ? t.directly : r.exit.startsWith('REJECT') ? t.blocked : r.exit; const v = r.rate || 0; const nameOf = useDeviceName(); const core = r.key === nameOf('');
+  return <a className="ovw-top" href={kind === 'devices' ? href('connections', { device: core ? 'core' : r.key }) : href('connections', { host: r.key })}><span className="truncate ovw-tname" title={r.key}>{r.key}</span><b className="num">{v >= 1 ? speed(v) : bytes(r.bytes)}</b><small className="truncate muted">{kind === 'devices' ? `${via}, ${t.cs(r.conns)}` : `${via}, ${r.device}`}</small><i className="ovw-bar" aria-hidden><i style={{ transform: `scaleX(${max ? Math.min(1, v / max) : 0})` }} /></i></a>;
 });
 function Tops({ title, rows, kind, ready }: { title: string; rows: LiveRow[] | undefined; kind: 'devices' | 'sites'; ready: boolean }) {
   const t = useM(ovw); const list = rows?.slice(0, 6) ?? []; const max = Math.max(0, ...list.map((r) => r.rate));

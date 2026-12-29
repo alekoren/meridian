@@ -3,7 +3,7 @@ import { api, ApiError, streams } from '@/api/client';
 import type { Connection, DelayHistory, Proxy, ProxyGroup, ProxyProvider } from '@/api/types';
 import { defineMessages, getM, plural } from '@/i18n';
 import { dict } from '@/lib/id';
-import { confirm, toast } from '@/ui/toast';
+import { confirm, dismissToast, toast, useToasts } from '@/ui/toast';
 import { useConnections } from './connections';
 import { registerStore, useSession } from './session';
 import { useSettings } from './settings';
@@ -21,6 +21,8 @@ const m = defineMessages({
   switched: [(g: string, n: string) => `${g}: выбран ${n}`, (g: string, n: string) => `${g}: switched to ${n}`],
   pinnedIdle: [(g: string, n: string, w: string) => `${g}: закреплён ${n}, но сейчас работает ${w}`, (g: string, n: string, w: string) => `${g}: pinned to ${n}, but ${w} is in use now`],
   pinned: [(g: string, n: string) => `${g}: закреплён ${n}`, (g: string, n: string) => `${g}: pinned to ${n}`],
+  unpinned: [(g: string, n: string, w: string) => `${g}: ${n} не закрепился, выбор остался автоматическим. Сейчас работает ${w}`, (g: string, n: string, w: string) => `${g}: ${n} was not pinned, the choice stays automatic. ${w} is in use now`],
+  unsure: [(g: string, n: string) => `${g}: отправлено закрепление ${n}, но узнать, что работает сейчас, не удалось`, (g: string, n: string) => `${g}: asked to pin ${n}, but could not check what is in use now`],
   auto: [(g: string) => `${g}: снова выбирается автоматически`, (g: string) => `${g}: back to automatic`],
   failed: [(e: string) => `Не удалось: ${e}`, (e: string) => `Failed: ${e}`],
   testFailed: [(e: string) => `Проверка остановлена: ${e}`, (e: string) => `Test stopped: ${e}`],
@@ -142,7 +144,7 @@ function mergeGroup(old: Proxy | undefined, g: ProxyGroup, stale: boolean): Prox
   if (!isGroup(old)) return g;
   const all = sameList(old.all, g.all) ? old.all : g.all;
   if (stale) g = { ...g, now: nowOf(old), ...('fixed' in g ? { fixed: fixedOf(old) } : {}) } as ProxyGroup;
-  if (all === old.all && nowOf(old) === nowOf(g) && fixedOf(old) === fixedOf(g) && old.hidden === g.hidden && old.testUrl === g.testUrl && old.history?.at(-1)?.time === g.history?.at(-1)?.time) return old;
+  if (all === old.all && nowOf(old) === nowOf(g) && fixedOf(old) === fixedOf(g) && old.hidden === g.hidden && old.testUrl === g.testUrl && old.type === g.type && expectedOf(old) === expectedOf(g) && old.history?.at(-1)?.time === g.history?.at(-1)?.time) return old;
   return { ...g, all };
 }
 
@@ -205,6 +207,8 @@ export function readingOf(p: Proxy | undefined, url: string): Reading {
 const newer = (a: Reading, b: Reading) => (a.ms === undefined ? b : b.ms === undefined ? a : !!a.other !== !!b.other ? (a.other ? b : a) : Date.parse(b.time ?? '') > Date.parse(a.time ?? '') ? b : a);
 /** Test URL used for a group's members: the group's own, else the user's. */
 export const testUrlOf = (group?: Proxy) => (isGroup(group) && group.testUrl) || useSettings.getState().testUrl;
+/** Statuses the group's test accepts; undefined = any. */
+export const expectedOf = (group?: Proxy) => (isGroup(group) && 'expectedStatus' in group ? group.expectedStatus : undefined);
 /** A nested group has its own results and those of the node it uses now: the fresher one counts. */
 export function memberReading(v: View, key: string, url: string): Reading {
   const p = v.nodes[key]; const own = readingOf(p, url);
@@ -257,8 +261,10 @@ export function cancelTests() {
   finished = 0; set({ progress: null });
   if (!running) flush(); else flushTimer ??= setTimeout(flush, 0);
 }
+/** Browsers send six requests to one address at a time: the sixth place stays free for the user's own actions. */
+const MAX_TESTS = 5;
 function pump() {
-  const limit = Math.max(1, useSettings.getState().testConcurrency);
+  const limit = Math.min(MAX_TESTS, Math.max(1, useSettings.getState().testConcurrency));
   while (running < limit && queue.length) void runJob(queue.shift()!);
 }
 async function runJob(j: Job) {
@@ -276,30 +282,37 @@ async function runJob(j: Job) {
   if (!running && !queue.length) flush(); else flushTimer ??= setTimeout(flush, 200);
 }
 /** Test nodes (keys or plain names) against one URL. Groups in the list are tested through their current node. Never touches pins. */
-export async function testNodes(names: readonly string[], url = useSettings.getState().testUrl, expected?: string) {
-  const s = get(); const waits: Promise<void>[] = []; let added = 0;
+export async function testNodes(names: readonly string[], url = useSettings.getState().testUrl, expected?: string): Promise<string | undefined> {
+  const s = get(); const waits: Promise<void>[] = []; let added = 0; const any = (x?: string) => (x === '*' ? undefined : x || undefined); let strict = any(expected);
   if (!running && !queue.length) { finished = 0; }
   for (const n of new Set(names)) {
     const key = s.nodes[n] ? n : s.index[n]?.[0]; if (!key || !canTest(key)) continue;
+    const from = s.providers.find((p) => p.name === splitKey(key).provider); const x = any(expected) ?? (from?.testUrl === url ? any(from.expectedStatus) : undefined); strict ??= x;
     const id = url + SEP + key; if (jobIds.has(id)) continue;
     jobIds.add(id); open.set(key, (open.get(key) ?? 0) + 1); added++;
-    waits.push(new Promise((done) => queue.push({ key, url, expected: expected && expected !== '*' ? expected : undefined, done })));
+    waits.push(new Promise((done) => queue.push({ key, url, expected: x, done })));
   }
-  if (!added) return;
+  if (!added) return strict;
   set({ testing: new Set(open.keys()), progress: { done: finished, total: (s.progress?.total ?? 0) + added } });
   pump();
-  await Promise.all(waits);
+  await Promise.all(waits); return strict;
 }
 /** The core answers 200 with a delay even when the status was not the expected one, and counts the node as failed: only its own list tells. */
-const afterTest = (expected?: string) => (expected && expected !== '*' ? reload() : refreshGroups());
+const afterTest = (expected?: string) => { flush(); return expected && expected !== '*' ? reload() : refreshGroups(); };
+/** One node the way its group or subscription tests it. Without the expected status the core would count any answer as a success. */
+export async function testNode(key: string, url: string, expected?: string) { await afterTest(await testNodes([key], url, expected)); }
 /** Members of the group, on the group's own URL, one by one: unlike the core's group test this never clears a pin. */
 export async function testGroup(name: string) {
   const g = get().nodes[name]; if (!isGroup(g)) return;
-  const expected = 'expectedStatus' in g ? g.expectedStatus : undefined;
-  await testNodes(memberKeys(g, get().index), testUrlOf(g), expected);
-  await afterTest(expected);
+  await afterTest(await testNodes(memberKeys(g, get().index), testUrlOf(g), expectedOf(g)));
 }
-export const testAll = () => testNodes(Object.entries(get().nodes).filter(([, p]) => !isGroup(p)).map(([k]) => k)).then(refreshGroups);
+export async function testAll() {
+  const { nodes, index } = get(); const url = useSettings.getState().testUrl; const own = new Map<string, string>(); const lists = new Map<string, string[]>();
+  // A group with this very URL judges its members by its own expected status: this test must not say otherwise.
+  for (const p of Object.values(nodes)) { const x = expectedOf(p); if (isGroup(p) && x && x !== '*' && testUrlOf(p) === url) for (const k of memberKeys(p, index)) if (!own.has(k)) own.set(k, x); }
+  for (const [k, p] of Object.entries(nodes)) if (!isGroup(p)) { const x = own.get(k) ?? '*'; const l = lists.get(x); if (l) l.push(k); else lists.set(x, [k]); }
+  await afterTest((await Promise.all([...lists].map(([x, keys]) => testNodes(keys, url, x)))).find(Boolean));
+}
 export async function testProvider(name: string) { const p = get().providers.find((x) => x.name === name); if (p) { await testNodes(p.proxies.map((n) => nodeKey(name, n.name)), p.testUrl || undefined, p.expectedStatus); await afterTest(p.expectedStatus); } }
 
 /* ---- switching ---- */
@@ -320,16 +333,32 @@ export function selectNode(group: string, name: string): Promise<void> {
   const g = get().nodes[group]; if (!isGroup(g) || g.type === 'LoadBalance') return Promise.resolve();
   if (!(group in get().pending) && nowOf(g) === name && (g.type === 'Selector' || fixedOf(g) === name)) return Promise.resolve();
   return change(group, { now: name, fixed: name }, () => api.select(group, name), async (last) => {
-    // A pin on a node that does not answer is kept but not used: ask the core which node works before counting old connections.
-    if (g.type !== 'Selector') { await refreshGroups(); if (!last()) return; }
+    // A pin on a node that does not answer is not used: ask the core which node works before counting old connections.
+    if (g.type !== 'Selector' && !(await readPin(group, name, last))) return;
     await afterSwitch(group, name, g.type === 'Selector', last); await refreshGroups();
   });
 }
+/**
+ * Reads this group alone, so switching another group cannot make the answer outdated. False: say nothing more and close nothing.
+ * Fallback drops a pin on a dead node, and the one reply in which it does so names a wrong node: only the next one is right.
+ */
+async function readPin(group: string, name: string, last: () => boolean): Promise<boolean> {
+  const t = getM(m); let p: Proxy;
+  try { p = await api.proxy(group); if (p.type === 'Fallback' && fixedOf(p) !== name) p = await api.proxy(group); }
+  catch { if (last()) toast(t.unsure(group, name)); return false; }
+  if (!last()) return false;
+  patchGroup(group, { now: nowOf(p), fixed: fixedOf(p) }); switchSeq++;
+  if (fixedOf(p) === name) return true;
+  toast(t.unpinned(group, name, nowOf(p))); return false;
+}
+/** "Close old" buttons on screen, by group. They are void after the next choice in that group. */
+const offers = new Map<string, () => void>();
+const dropOffer = (group: string) => { const run = offers.get(group); offers.delete(group); const x = run && useToasts.getState().items.find((i) => i.action?.run === run); if (x) dismissToast(x.id); };
 /** Shows `to` at once, sends the request when the earlier ones of this group are done, and rolls back to what the core last confirmed. A later tap replaces a waiting one. */
 function change(group: string, to: { now: string; fixed: string }, send: () => Promise<unknown>, then: (last: () => boolean) => Promise<void>): Promise<void> {
   const g = get().nodes[group] as ProxyGroup;
   if (!(group in get().pending)) confirmed.set(group, { now: nowOf(g), fixed: fixedOf(g) });
-  const turn = (turns.get(group) ?? 0) + 1; turns.set(group, turn); switchSeq++;
+  const turn = (turns.get(group) ?? 0) + 1; turns.set(group, turn); switchSeq++; dropOffer(group);
   const core = owner; const last = () => turns.get(group) === turn && core === owner;
   patchGroup(group, to); setPending(group, to.now);
   const lane = (lanes.get(group) ?? Promise.resolve()).then(async () => {
@@ -348,9 +377,11 @@ async function afterSwitch(group: string, name: string, plain: boolean, last: ()
   const title = plain ? t.switched(group, name) : used === name ? t.pinned(group, name) : t.pinnedIdle(group, name, used);
   const old = await oldConnections(group, used).catch(() => [] as string[]); if (!last()) return;
   if (useSettings.getState().closeOnSwitch) { const n = await closeMany(old); toast(`${title}. ${t.closed(n, old.length)}`, n < old.length ? 'bad' : 'good'); return; }
-  toast(title, 'good', old.length ? { label: t.closeOld(old.length), run: () => void (async () => {
-    if (!useSettings.getState().viewOnly && await confirm({ title: t.closeTitle(old.length), body: t.closeBody(group), confirmLabel: t.close, danger: true })) { const n = await closeMany(old); toast(t.closed(n, old.length), n < old.length ? 'bad' : 'good'); }
-  })() } : undefined);
+  const run = () => void (async () => {
+    if (!useSettings.getState().viewOnly && await confirm({ title: t.closeTitle(old.length), body: t.closeBody(group), confirmLabel: t.close, danger: true }) && last()) { const n = await closeMany(old); toast(t.closed(n, old.length), n < old.length ? 'bad' : 'good'); }
+  })();
+  if (old.length) offers.set(group, run);
+  toast(title, 'good', old.length ? { label: t.closeOld(old.length), run } : undefined);
 }
 /** Ids of connections that go through `group` but not through its member `name`. `chains` is node first, group after its member. */
 export const connectionsOffMember = (list: readonly Pick<Connection, 'id' | 'chains'>[], group: string, name: string) => list.filter((c) => { const i = c.chains.indexOf(group); return i > 0 && c.chains[i - 1] !== name; }).map((c) => c.id);
@@ -403,6 +434,6 @@ export async function updateAllProviders(): Promise<{ ok: number; failed: number
 }
 
 registerStore({
-  reset: () => { owner++; cancelTests(); clearTimeout(flushTimer); flushTimer = undefined; results.length = 0; confirmed.clear(); lanes.clear(); turns.clear(); switchSeq++; loading = null; set(empty); },
+  reset: () => { owner++; [...offers.keys()].forEach(dropOffer); cancelTests(); clearTimeout(flushTimer); flushTimer = undefined; results.length = 0; confirmed.clear(); lanes.clear(); turns.clear(); switchSeq++; loading = null; set(empty); },
   online: () => void loadProxies(),
 });

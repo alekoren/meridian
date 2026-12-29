@@ -4,14 +4,14 @@ import { href } from '@/app/router';
 import { useCanWrite } from '@/app/hooks';
 import { useM } from '@/i18n';
 import { ago, dateTime, quality } from '@/lib/format';
-import { canTest, chainKeys, delayHistory, fixedOf, isAmbiguous, isGroup, memberKeys, memberReading, nowOf, readingOf, selectNode, splitKey, testNodes, testUrlOf, useProxies } from '@/stores/proxies';
+import { canTest, chainKeys, delayHistory, expectedOf, fixedOf, isAmbiguous, isGroup, memberKeys, memberReading, nowOf, readingOf, selectNode, splitKey, testNode, testUrlOf, useProxies } from '@/stores/proxies';
 import { useSettings } from '@/stores/settings';
 import { Button, cx, IconButton, KeyValues, Sheet } from '@/ui';
 import { Lat } from './NodeGrid';
 import { groupKind } from './logic';
 import { prx, useNodeName } from './messages';
 
-export interface NodeTarget { key: string; group?: string; url?: string }
+export interface NodeTarget { key: string; group?: string; url?: string; expected?: string }
 export function NodeSheet({ target, onClose, onOpenGroup }: { target: NodeTarget | null; onClose: () => void; onOpenGroup: (g: string) => void }) {
   return target ? <Inner target={target} onClose={onClose} onOpenGroup={onOpenGroup} /> : null;
 }
@@ -28,7 +28,7 @@ function Inner({ target, onClose, onOpenGroup }: { target: NodeTarget; onClose: 
   if (!p) return null;
   return (
     <Sheet open onClose={onClose} title={show(name)} subtitle={isGroup(p) ? t[groupKind(p.type)] : [p.type, provider].filter(Boolean).join(' · ')}
-      footer={<>{canPick && <Button variant="primary" icon={pins ? Pin : undefined} disabled={done} onClick={() => void selectNode(target.group!, name)}>{done ? (pins ? t.pinned : t.chosen) : pins ? t.pin : t.choose}</Button>}{write && canTest(key) && <Button icon={Gauge} busy={testing.has(key)} onClick={() => void testNodes([key], url)}>{t.test}</Button>}<IconButton icon={Star} label={fav ? t.delFav : t.addFav} active={fav} onClick={() => toggleFavorite(name)} /></>}>
+      footer={<>{canPick && <Button variant="primary" icon={pins ? Pin : undefined} disabled={done} onClick={() => void selectNode(target.group!, name)}>{done ? (pins ? t.pinned : t.chosen) : pins ? t.pin : t.choose}</Button>}{write && canTest(key) && <Button icon={Gauge} busy={testing.has(key)} onClick={() => void testNode(key, url, target.url ? target.expected : expectedOf(g))}>{t.test}</Button>}<IconButton icon={Star} label={fav ? t.delFav : t.addFav} active={fav} onClick={() => toggleFavorite(name)} /></>}>
       <section className="prx-hist">
         <div className="row"><h3 className="grow">{t.history}</h3><Lat ms={reading.ms} other={reading.other} testing={testing.has(key)} /></div>
         {list.length ? <>

@@ -1,4 +1,4 @@
-import type { ConfigsPatch, Configs, ConnectionsSnapshot, DelayResponse, DisableRulesBody, DnsQueryResponse, GroupsResponse, LogLevel, MemoryMessage, ProxiesResponse, ProxyProvidersResponse, RuleProvidersResponse, RulesResponse, StorageResponse, StructuredLogMessage, TrafficMessage, UpgradeChannel, VersionResponse } from './types';
+import type { ConfigsPatch, Configs, ConnectionsSnapshot, DelayResponse, DisableRulesBody, DnsQueryResponse, GroupsResponse, LogLevel, MemoryMessage, Proxy, ProxiesResponse, ProxyProvidersResponse, RuleProvidersResponse, RulesResponse, StorageResponse, StructuredLogMessage, TrafficMessage, UpgradeChannel, VersionResponse } from './types';
 
 export interface Backend { id: string; name: string; /** no trailing slash, e.g. http://192.168.1.1:9090 */ url: string; secret: string; demo?: boolean }
 
@@ -125,6 +125,7 @@ export const api = {
   putConfigs: (body: { path?: string; payload?: string }, force: boolean) => rq('PUT', '/configs', { query: { force }, body, timeout: 120_000 }),
   proxies: () => rq<ProxiesResponse>('GET', '/proxies', { timeout: 20_000 }),
   groups: () => rq<GroupsResponse>('GET', '/group'),
+  proxy: (name: string) => rq<Proxy>('GET', `/proxies/${e(name)}`),
   proxyProviders: () => rq<ProxyProvidersResponse>('GET', '/providers/proxies', { timeout: 20_000 }),
   select: (group: string, name: string) => rq('PUT', `/proxies/${e(group)}`, { body: { name }, timeout: 15_000 }),
   /** return URLTest / Fallback to automatic */

@@ -6,7 +6,7 @@ import type { ProxyGroup } from '@/api/types';
 import { useM } from '@/i18n';
 import { int } from '@/lib/format';
 import { useConnections } from '@/stores/connections';
-import { cancelTests, chainKeys, fixedOf, memberKeys, memberReading, nowOf, selectNode, splitKey, testGroup, testNodes, testUrlOf, unfixGroup, useProxies } from '@/stores/proxies';
+import { cancelTests, chainKeys, expectedOf, fixedOf, memberKeys, memberReading, nowOf, selectNode, splitKey, testGroup, testNode, testUrlOf, unfixGroup, useProxies } from '@/stores/proxies';
 import { useSettings, useUi } from '@/stores/settings';
 import { Badge, Button, cx, Empty, IconButton, Select, Toolbar } from '@/ui';
 import { toast } from '@/ui/toast';
@@ -62,8 +62,8 @@ export function GroupDetail({ g, query, test, phone, elsewhere, onBack, onJump, 
 
       <div className="prx-head">
         {chain.length > 1 && <div className="prx-chain" aria-label={t.route}>
-          {chain.slice(1).map((k, i) => { const isLast = i === chain.length - 2; const n = show(splitKey(k).name); const inner = <span className="truncate">{n}</span>; return <span key={k} className="prx-hop">{i > 0 && <ChevronRight size={14} aria-hidden />}{isLast && k === leaf && !('all' in (nodes[k] ?? {})) ? <button type="button" className="prx-chip is-leaf" onClick={() => onInfo({ key: k, group: i === 0 ? name : chain[i]!, url })}>{inner}</button> : <button type="button" className="prx-chip" onClick={() => onOpen(k)}>{inner}</button>}</span>; })}
-          <Lat ms={reading.ms} other={reading.other} testing={!!current && testing.has(current)} onTest={write && current ? () => void testNodes([current], url) : undefined} />
+          {chain.slice(1).map((k, i) => { const isLast = i === chain.length - 2; const n = show(splitKey(k).name); const inner = <span className="truncate">{n}</span>; return <span key={k} className="prx-hop">{i > 0 && <ChevronRight size={14} aria-hidden />}{isLast && k === leaf && !('all' in (nodes[k] ?? {})) ? <button type="button" className="prx-chip is-leaf" onClick={() => onInfo({ key: k, group: i === 0 ? name : chain[i]!, url, expected: expectedOf(g) })}>{inner}</button> : <button type="button" className="prx-chip" onClick={() => onOpen(k)}>{inner}</button>}</span>; })}
+          <Lat ms={reading.ms} other={reading.other} testing={!!current && testing.has(current)} onTest={write && current ? () => void testNode(current, url, expectedOf(g)) : undefined} />
         </div>}
         <div className="prx-facts">
           <span className="num">{phone && `${t[kind]}. `}{stats.ok + stats.dead > 0 ? [t.alive(stats.ok, stats.total), stats.dead > 0 && t.deadN(stats.dead), stats.unknown > 0 && t.unknownN(stats.unknown)].filter(Boolean).join(', ') : `${t.nodes(stats.total)}, ${t.untested}`}</span>
@@ -85,7 +85,7 @@ export function GroupDetail({ g, query, test, phone, elsewhere, onBack, onJump, 
 
       {keys.length ? <NodeGrid key={name} sections={sections} url={url} label={name} selected={kind === 'balance' ? undefined : current} pinned={pinnedKey} pendingName={pendingName} action={!write || kind === 'balance' || isEmptyGroup(g) ? null : pins ? 'pin' : 'select'} write={write}
         collapsed={collapsed} onToggle={(id) => setShut(shut.includes(id) ? shut.filter((x) => x !== id) : [...shut, id])} sectionTitle={title}
-        onPick={pick} onTest={(k) => void testNodes([k], url)} onInfo={(k) => onInfo({ key: k, group: name, url })} />
+        onPick={pick} onTest={(k) => void testNode(k, url, expectedOf(g))} onInfo={(k) => onInfo({ key: k, group: name, url, expected: expectedOf(g) })} />
         : <Empty icon={SearchX} title={t.noMatch} action={elsewhere.length ? <Button onClick={() => onOpen(elsewhere[0]!)}>{elsewhere[0]}</Button> : undefined}>{elsewhere.length ? t.elsewhere(elsewhere.length) : undefined}</Empty>}
     </section>
   );
