@@ -6,7 +6,7 @@ import { defaultSettings, pickShared, sanitize, SHARED, type Settings, type Shar
 
 export interface Remote { v: 1; at: number; data: Partial<Shared> }
 const KEY = 'meridian.settings';
-interface Local { at: number; /** `at` of the last version seen on the core */ base: number; data: Partial<Shared>; /** what both sides had before the first edit that is not sent yet */ was?: Partial<Shared> }
+interface Local { at: number; /** `at` of the last version seen on the core */ base: number; data: Partial<Shared>; /** what both sides had before the first edit that is not sent yet */ was?: Partial<Shared>; /** what this browser had when it last wrote without a confirmation: the core may or may not have it */ sent?: Partial<Shared> }
 type SyncState = 'off' | 'idle' | 'busy' | 'ok' | 'unsupported' | 'error';
 export const useSync = create<{ state: SyncState; at: number }>()(() => ({ state: 'idle', at: 0 }));
 
@@ -19,14 +19,16 @@ export function parseRemote(x: unknown): Remote | null {
 /**
  * Both sides changed since they last met. With `was`, their last common version, only what changed here is applied to the
  * other side, so deletions stay deleted. Without it every name and favourite is kept. On a real conflict this browser wins.
+ * After an unconfirmed write a value counts as unchanged only if it equals both `was` and `sent`: undoing that write is a change.
  */
-export function merge(local: Shared, remote: Partial<Shared>, was?: Partial<Shared>): Shared {
+export function merge(local: Shared, remote: Partial<Shared>, was?: Partial<Shared>, sent = was): Shared {
   if (!was) return { ...remote, ...local, deviceNames: { ...remote.deviceNames, ...local.deviceNames }, favorites: [...new Set([...(remote.favorites ?? []), ...local.favorites])] };
-  const theirs = Object.fromEntries(SHARED.map((k) => [k, k in remote && same(local[k], was[k]) ? remote[k] : local[k]])) as unknown as Shared;
+  const sentNames = new Map(Object.entries(sent?.deviceNames ?? {})); const sentFav = sent?.favorites ?? [];
+  const theirs = Object.fromEntries(SHARED.map((k) => [k, k in remote && same(local[k], was[k]) && same(local[k], (sent ?? was)[k]) ? remote[k] : local[k]])) as unknown as Shared;
   const mine = new Map(Object.entries(local.deviceNames)); const old = new Map(Object.entries(was.deviceNames ?? {})); const names = new Map(Object.entries(remote.deviceNames ?? local.deviceNames));
-  for (const ip of new Set([...mine.keys(), ...old.keys()])) { const n = mine.get(ip); if (n === old.get(ip)) continue; if (n === undefined) names.delete(ip); else names.set(ip, n); }
+  for (const ip of new Set([...mine.keys(), ...old.keys(), ...sentNames.keys()])) { const n = mine.get(ip); if (n === old.get(ip) && n === sentNames.get(ip)) continue; if (n === undefined) names.delete(ip); else names.set(ip, n); }
   const fav = was.favorites ?? [];
-  return { ...theirs, deviceNames: Object.fromEntries(names), favorites: [...new Set([...(remote.favorites ?? local.favorites).filter((x) => local.favorites.includes(x) || !fav.includes(x)), ...local.favorites.filter((x) => !fav.includes(x))])] };
+  return { ...theirs, deviceNames: Object.fromEntries(names), favorites: [...new Set([...(remote.favorites ?? local.favorites).filter((x) => local.favorites.includes(x) || !(fav.includes(x) || sentFav.includes(x))), ...local.favorites.filter((x) => !(fav.includes(x) && sentFav.includes(x)))])] };
 }
 
 let core = readJson<string>('sync.core', '');
@@ -78,8 +80,9 @@ async function sync() {
     else if (dirty || !remote) {
       const untouched = !remote && !dirty && same(mine, pickShared(defaultSettings));
       if (!untouched && !useSettings.getState().viewOnly) {
-        const data = remote && remote.at !== l.base ? merge(mine, remote.data, l.was && clean(l.was)) : mine;
+        const data = remote && remote.at !== l.base ? merge(mine, remote.data, l.was && clean(l.was), l.sent && clean(l.sent)) : mine;
         const at = Date.now();
+        save({ sent: mine });
         await api.storagePut(KEY, { v: 1, at, data } satisfies Remote);
         // The core answers 204 even when it stores nothing, so read back.
         const back = parseRemote(await api.storageGet<unknown>(KEY));
@@ -88,7 +91,7 @@ async function sync() {
         // Edits made while the request was in flight stay dirty and go out next.
         const now = pickShared(useSettings.getState()); const raced = !same(now, mine);
         const next = raced ? merge(now, data, mine) : data; put(next);
-        save({ base: at, at: raced ? at + 1 : at, data: next, was: data });
+        save({ base: at, at: raced ? at + 1 : at, data: next, was: data, sent: undefined });
         if (raced) schedule();
       }
     }
