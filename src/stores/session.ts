@@ -2,8 +2,17 @@ import { create } from 'zustand';
 import { api, ApiError, type Backend, type ErrorKind, HttpTransport, reopenStreams, setTransport, streams } from '@/api/client';
 import type { Configs, ConfigsPatch } from '@/api/types';
 import { uid } from '@/lib/id';
+import { defineMessages, getM } from '@/i18n';
 import { readJson, removeKey, writeJson } from '@/lib/storage';
+import { confirm, toast } from '@/ui/toast';
 import { useSettings } from './settings';
+
+const m = defineMessages({
+  linkAsk: ['Подключиться к новому ядру?', 'Connect to a new core?'],
+  linkBody: [(u: string) => `Ссылка ведёт на адрес, которого нет среди сохранённых: ${u}. Соглашайтесь, только если это ваше ядро. Сохранённые подключения останутся.`, (u: string) => `The link leads to an address that is not among the saved ones: ${u}. Agree only if this is your core. Saved connections stay.`],
+  linkGo: ['Подключиться', 'Connect'],
+  linkSecret: ['Ядро не подтвердило секрет из ссылки. Остался сохранённый.', 'The core did not confirm the secret from the link. The saved one is kept.'],
+});
 
 /** idle = no backend chosen (show setup). lost = was online, now retrying. */
 export type Status = 'idle' | 'connecting' | 'online' | 'lost' | 'failed';
@@ -175,6 +184,27 @@ export function readUrlBackend(href: string): Omit<Backend, 'id'> | null {
     return { name: p.get('label') || new URL(url).host, url, secret: p.get('secret') ?? p.get('token') ?? '' };
   } catch { return null; }
 }
+/**
+ * Anyone can send a link. It must not cost the user a working secret, nor quietly put a stranger's core in place of
+ * the saved one. Resolves to false when the user refused.
+ */
+async function openLink(b: Omit<Backend, 'id'>): Promise<boolean> {
+  const { backends, status } = useSession.getState(); const known = backends.find((x) => x.url === b.url);
+  if (!known) {
+    const t = getM(m);
+    if (backends.length && b.url !== location.origin && !(await confirm({ title: t.linkAsk, body: t.linkBody(b.url), confirmLabel: t.linkGo }))) return false;
+    await connect(saveBackend(b)); return true;
+  }
+  if (b.secret && b.secret !== known.secret) {
+    const before = run; if (status === 'idle') useSession.setState({ activeId: known.id, status: 'connecting', error: null });
+    const good = !known.secret || await probe(b).then(() => true, () => false);
+    if (before !== run) return true; // another core was chosen meanwhile
+    if (good) saveBackend({ ...known, secret: b.secret }); else toast(getM(m).linkSecret, 'bad');
+  }
+  await connect(known.id); return true;
+}
+// A link of the #/setup?hostname= kind opened in a tab where the panel already runs does not reload the page.
+if (!__DEMO__ && typeof addEventListener === 'function') addEventListener('hashchange', () => { if (readUrlBackend(location.href)) void boot(); });
 export async function boot() {
   if (__DEMO__) { const id = saveBackend({ id: 'demo', name: useSettings.getState().lang === 'ru' ? 'Демо' : 'Demo', url: 'demo', secret: '', demo: true }); await connect(id); return; }
   const fromUrl = readUrlBackend(location.href);
@@ -182,11 +212,8 @@ export async function boot() {
     // never leave the secret in the address bar or history
     try { history.replaceState(null, '', location.pathname + location.hash.replace(/\?.*$/, '')); } catch { /* sandboxed */ }
   }
-  if (fromUrl) {
-    const known = useSession.getState().backends.find((b) => b.url === fromUrl.url);
-    await connect(saveBackend({ ...fromUrl, id: known?.id, name: known?.name ?? fromUrl.name }));
-    return;
-  }
+  if (fromUrl && await openLink(fromUrl)) return;
+  if (useSession.getState().status !== 'idle') return; // refused while a core is already in use
   const { activeId, backends } = useSession.getState();
   if (activeId && backends.some((b) => b.id === activeId)) { await connect(activeId); return; }
   if (backends[0]) { await connect(backends[0].id); return; }

@@ -106,6 +106,10 @@ const cidr = (ip: string) => `${ip}/${ip.includes(':') ? 128 : 32}`;
 const isFakeIp = (c: Conn, ip: string) => /^198\.1[89]\./.test(ip) || (c.metadata.dnsMode === 'fake-ip' && /^f[cd]/i.test(ip));
 /** Value for each rule type, '' when this connection cannot provide it. */
 export function rulePayloadFor(c: Conn, kind: RuleKind): string {
+  // The client chooses the host name. After a comma the core would read the rest as the target of the rule.
+  const v = payloadFor(c, kind); return v.includes(',') ? '' : v;
+}
+function payloadFor(c: Conn, kind: RuleKind): string {
   const m = c.metadata; const host = m.host || m.sniffHost; const domain = host && !isIp(host) ? host.toLowerCase().replace(/\.$/, '') : '';
   const dst = cleanIp(m.destinationIP) || (isIp(host) ? host : '');
   switch (kind) {
