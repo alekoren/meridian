@@ -16,7 +16,7 @@ import { useSession } from '@/stores/session';
 import { useSettings, useUi } from '@/stores/settings';
 import { Badge, Button, Card, Empty, Latency, Select, Skeleton, TextField } from '@/ui';
 import { copy } from '@/ui/toast';
-import { parseTarget, ruleLine, type Verdict, walk } from './explain';
+import { lookup, parseTarget, ruleLine, type Verdict, walk } from './explain';
 import { causeMsgs, m, whyMsgs } from './words';
 
 /** Name shown to the user -> its addresses. */
@@ -32,7 +32,7 @@ function useIps(host: string, isAddress: boolean) {
     if (!host || isAddress) return; let on = true;
     (async () => {
       const ask = async (type: string, code: number) => ((await api.dnsQuery(host, type)).Answer ?? []).filter((a) => a.type === code).map((a) => a.data);
-      let ips: string[] | null; try { ips = await ask('A', 1); if (!ips.length) ips = await ask('AAAA', 28); } catch { ips = null; }
+      const ips = await lookup(ask);
       if (on) setR({ host, ips });
     })();
     return () => { on = false; };
@@ -161,7 +161,7 @@ function Exit({ name }: { name: string }) {
 }
 function SendElsewhere({ target, device, ips, now }: { target: { host: string; ip: boolean }; device: string; ips: string[] | null; now: string }) {
   const t = useM(m); const groups = useProxies((s) => s.groups); const site = target.ip ? '' : siteOf(target.host);
-  const options = [...groups.filter((g) => g !== 'GLOBAL'), 'DIRECT', 'REJECT']; const [to, setTo] = useState(''); const [whole, setWhole] = useState(true); const [own, setOwn] = useState(false);
+  const options = [...groups.filter((g) => g !== 'GLOBAL' && !g.includes(',')), 'DIRECT', 'REJECT']; const [to, setTo] = useState(''); const [whole, setWhole] = useState(true); const [own, setOwn] = useState(false);
   const pick = to || options.find((o) => o !== now)!; const line = ruleLine({ host: target.host, ip: target.ip, site: whole ? site : undefined, devices: own && ips ? ips : undefined, target: pick });
   return (
     <Card title={t.send}>

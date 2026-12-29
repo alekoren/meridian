@@ -1,7 +1,17 @@
 /** Text for asking for help in a chat. Everything that identifies the user, the provider or a server is replaced. */
 const DOMAIN = /(?<![\p{L}\p{N}_@-])(?:[\p{L}\p{N}_](?:[\p{L}\p{N}_-]*[\p{L}\p{N}_])?\.)+[\p{L}][\p{L}\p{N}-]+\.?(?![\p{L}\p{N}_])/gu;
-const V4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?![\d.])/g;
+const V4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?!\d|\.\d)/g;
 const V6 = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4})(?:%[\w.-]+)?(?:\/\d{1,3})?(?![\w:])/gi;
+/** Rules that name a site or a person, in the API and config spelling: "DomainKeyword(x)", "(match DomainKeyword/x)", "DOMAIN-KEYWORD,x". */
+const RULE = /(?<![\p{L}\p{N}-])(?:(Domain(?:Suffix|Keyword|Regex|Wildcard)?|DOMAIN(?:-(?:SUFFIX|KEYWORD|REGEX|WILDCARD))?)|InUser|IN-USER|ProcessPath(?:Regex|Wildcard)?|PROCESS-PATH(?:-(?:REGEX|WILDCARD))?)[,(/]/gu;
+/** Where the payload that starts at `i` ends: a comma or bracket that is not its own. */
+function payloadEnd(s: string, i: number, regex: boolean): number {
+  for (let depth = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '\\') i++; else if (c === '(') depth++; else if (c === ')') { if (!depth--) return i; } else if (!regex && (c === ',' || c === ']')) return i;
+  }
+  return s.length;
+}
 export interface Words { node: string; address: string; site: string; link: string; hidden: string; device: string; subscription: string }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -26,12 +36,27 @@ export class Redactor {
   device = (s: string) => this.as(this.w.device, s);
   subscription = (s: string) => this.as(this.w.subscription, s);
   site = (s: string) => this.as(this.w.site, s);
+  private rulePayloads(s: string): string {
+    let out = ''; let from = 0; RULE.lastIndex = 0;
+    for (let m = RULE.exec(s); m; m = RULE.exec(s)) {
+      const start = m.index + m[0].length; const end = payloadEnd(s, start, /regex/i.test(m[0])); const value = s.slice(start, end);
+      if (value) out += s.slice(from, start) + (m[1] ? this.site(value) : `[${this.w.hidden}]`); else out += s.slice(from, end);
+      from = RULE.lastIndex = end;
+    }
+    return out + s.slice(from);
+  }
+  /** "Type payload" as shown in the list of failed sites. */
+  rule(s: string): string { return this.text(s.replace(/^([A-Za-z-]+) (?=[^\s])/, '$1,')).replace(/^([A-Za-z-]+),/, '$1 '); }
   text(input: string): string {
     let s = input;
     for (const x of this.secrets) s = s.replaceAll(x, `[${this.w.hidden}]`);
+    s = this.rulePayloads(s);
     if (this.names) s = s.replace(this.names, (x) => this.node(x));
     return s
-      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\])]+/gi, `[${this.w.link}]`)
+      .replace(/"[a-z][a-z0-9+.-]*:\/\/[^"\n]*"/gi, `"[${this.w.link}]"`)
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/(?:\[[^\]\n]*\]|[^\s"'<>\]])+/gi, `[${this.w.link}]`)
+      .replace(/\b(lookup )([\w-]+)(?=:? |:?$)/g, (_, a: string, x: string) => a + this.site(x))
+      .replace(/((?:--> |\bdial (?:tcp|udp)[46]? ))([\w-]*[A-Za-z][\w-]*)(?=:\d)/g, (_, a: string, x: string) => a + this.site(x))
       .replace(/\b(authorization|bearer|token|secret|password|passwd|pwd|uuid|key|psk|auth)(["']?\s*[:=]\s*["']?|\s+)(?:bearer\s+)?(?!\[)[^\s"',;]+/gi, (all, k: string, sep: string) => (/[:=]/.test(sep) || /^bearer$/i.test(k) ? `${k}${sep}[${this.w.hidden}]` : all))
       .replace(/[\w.+-]+@[\w.-]+/g, `[${this.w.hidden}]`)
       .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, `[${this.w.hidden}]`)
@@ -58,7 +83,7 @@ export function buildReport(i: ReportInput, w: ReportWords, r: Redactor): string
   // Groups are often named after the subscription.
   const label = (s: string) => { for (const n of subs) s = s.replaceAll(n, r.subscription(n)); return s; };
   const group = (n: string) => r.text(label(n));
-  const step = (n: string) => (groupNames.has(n) || /^(DIRECT|REJECT(-DROP)?|PASS|COMPATIBLE)$/.test(n) ? group(n) : r.node(n));
+  const step = (n: string) => (groupNames.has(n) || /^(DIRECT|REJECT(-DROP)?|PASS|PASS-RULE|COMPATIBLE|GLOBAL)$/.test(n) ? group(n) : r.node(n));
   const err = (e?: string) => (e ? `, ${r.text(label(e))}` : '');
   const site = (f: ReportInput['failures'][number]) => (f.ip ? r.text(f.host) : i.showSites && r.text(f.host).startsWith('[' + r.siteWord) ? f.host : r.site(f.host));
   const out = [w.title, `${w.made}: ${i.at}`, `Meridian ${i.panel}, ${w.core} ${r.text(i.core)}`, `${w.mode}: ${i.mode}`, w.rules(i.rules, i.disabledRules)];
@@ -66,7 +91,7 @@ export function buildReport(i: ReportInput, w: ReportWords, r: Redactor): string
   part(w.groups, i.groups.map((g) => `${group(g.name)} (${g.type}): ${g.path.map(step).join(' → ') || w.none}${g.ms === undefined ? '' : g.ms > 0 ? `, ${g.ms} ${w.ms}` : `, ${w.noAnswer}`}`));
   if (i.subscriptions.length) part(w.subs, i.subscriptions.map((s) => `${r.subscription(s.name)}: ${w.nodes(s.nodes)}, ${w.updated(s.updated)}${err(s.error)}`));
   if (i.sets.length) part(w.sets, i.sets.map((s) => `${r.text(label(s.name))}: ${w.entries(s.count)}, ${w.updated(s.updated)}${err(s.error)}`));
-  part(w.failures(i.since), i.failures.map((f) => `${site(f)} ×${f.count}: ${f.cause}; ${step(f.group)}${f.rule ? `; ${w.ruleWord} ${r.text(label(f.rule))}` : ''}; ${f.devices.map(r.device).join(', ')}`));
+  part(w.failures(i.since), i.failures.map((f) => `${site(f)} ×${f.count}: ${f.cause}; ${step(f.group)}${f.rule ? `; ${w.ruleWord} ${r.rule(label(f.rule))}` : ''}; ${f.devices.map(r.device).join(', ')}`));
   part(w.errors, i.errors.map((e) => r.text(label(e))));
   return out.join('\n');
 }

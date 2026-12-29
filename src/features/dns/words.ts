@@ -7,6 +7,7 @@ export const causeMsgs = defineMessages({
 });
 export const whyMsgs = defineMessages({
   list: ['Содержимое набора ядро не показывает', 'The core does not show what is inside the set'], geosite: ['Состав категории ядро не показывает', 'The core does not show what is in the category'], geoip: ['Страну адреса отсюда не узнать', 'The country of the address is not known here'], asn: ['Сеть адреса отсюда не узнать', 'The network of the address is not known here'], sub: ['Вложенный список ядро не показывает', 'The core does not show the sub-rule list'],
+  swap: ['Набор может проверять устройство, а не сайт: ядро этого не показывает', 'The set may check the device rather than the site: the core does not show it'],
   device: ['Зависит от устройства, а оно не выбрано', 'Depends on the device, and none is chosen'], dns: ['Адрес сайта узнать не удалось', 'The site address could not be found'], noresolve: ['Адрес подходит, но правило может не проверять сайты по имени', 'The address fits, but the rule may skip sites given by name'], mixed: ['Подходят не все адреса сайта', 'Only some addresses of the site fit'], inbound: ['Зависит от программы или входа, отсюда не видно', 'Depends on the program or inbound, not visible here'], regex: ['Выражение не читается браузером', 'The browser cannot read this expression'], other: ['Это условие отсюда не проверить', 'This condition cannot be checked here'],
 });
 const times = (n: number) => `${n} ${plural(n, 'раз', 'раза', 'раз')}`;
