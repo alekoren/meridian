@@ -12,7 +12,7 @@ import { useSettings } from '@/stores/settings';
 import { Button, KeyValues, Select, Sheet, Switch } from '@/ui';
 import { TimeChart } from '@/ui/charts';
 import { toast } from '@/ui/toast';
-import { idleFor, rawConn, RULE_KINDS, type RuleKind, rulePayloadFor, yamlRule } from './model';
+import { idleFor, rawConn, resolvedLate, RULE_KINDS, type RuleKind, rulePayloadFor, yamlRule } from './model';
 import { m } from './messages';
 
 const POINTS = 180;
@@ -35,7 +35,7 @@ export function Detail({ conn, onDismiss, onCloseConn }: { conn: Conn | null; on
   if (!conn) return null;
   const md = conn.metadata; const chain = [...conn.chains].reverse(); const providers = [...new Set(conn.providerChains?.filter(Boolean) ?? [])];
   const link = (route: Route, params: Record<string, string>, text: ReactNode) => <a href={href(route, params)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); onDismiss(); navigate(route, params); }}>{text}</a>;
-  const dst = cleanIp(md.destinationIP); const idle = idleFor(conn, now); const name = conn.device ? nameOf(conn.device) : t.router;
+  const dst = cleanIp(md.destinationIP); const idle = idleFor(conn, now); const name = nameOf(conn.device);
   const group = (n: string) => (BUILTIN.has(n) ? <span className="mono">{n}</span> : link('proxies', { group: conn.chains.length > 1 && n === conn.chains[0] ? conn.chains[1]! : n }, n));
   return (
     <Sheet open onClose={onDismiss} title={conn.target} subtitle={conn.closedAt ? t.wasClosed : `${name} · ${md.network.toUpperCase()}`} footer={<>
@@ -52,7 +52,7 @@ export function Detail({ conn, onDismiss, onCloseConn }: { conn: Conn | null; on
       <KeyValues items={[[t.domain, md.host], [t.sniffed, md.sniffHost !== md.host && md.sniffHost], [t.ip, dst && <span className="mono">{dst}</span>], [t.port, md.destinationPort], [t.geo, md.destinationGeoIP?.join(', ').toUpperCase()], [t.asn, md.destinationIPASN]]} />
       <h3 className="con-h">{t.how}</h3>
       <KeyValues items={[
-        [t.rule, conn.rule ? <>{conn.rule} {conn.rulePayload}<div>{link('rules', { q: conn.rulePayload || conn.rule }, t.openRule)}</div></> : t.noRuleText],
+        [t.rule, conn.rule ? <>{conn.rule} {conn.rulePayload}<div>{link('rules', { q: conn.rulePayload || conn.rule, all: '1' }, t.openRule)}</div></> : t.noRuleText],
         [t.path, <ol className="con-path">{chain.map((n, i) => <li key={i}>{group(n)}</li>)}</ol>],
         [t.provider, providers.join(', ')], [t.nodeAddr, md.remoteDestination && md.remoteDestination !== dst && <span className="mono">{md.remoteDestination}</span>]]} />
       <h3 className="con-h">{t.when}</h3>
@@ -85,7 +85,7 @@ function RuleSheet({ open, conn, onClose }: { open: boolean; conn: Conn; onClose
         <div className="form-field"><label>{t.ruleTo}</label><Select label={t.ruleTo} value={to} onChange={setTarget} options={targets.map((g) => ({ value: g, label: g === 'DIRECT' ? `${t.direct} (DIRECT)` : g === 'REJECT' ? `${t.rejected} (REJECT)` : g }))} /></div>
         {canLimit && <div className="row"><div className="grow"><div>{t.onlyThisDevice}</div><p className="form-hint">{t.onlyThisDeviceHint(conn.device)}</p></div><Switch checked={only} onChange={setOnly} label={t.onlyThisDevice} /></div>}
         <pre className="con-yaml mono wrap-any" tabIndex={0}>{line}</pre>
-        <p className="form-hint">{t.ruleHint}</p>
+        <p className="form-hint">{cur.k === 'IP-CIDR' && resolvedLate(conn) ? t.ruleIpHint : t.ruleHint}</p>
       </div>}
     </Sheet>
   );

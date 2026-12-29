@@ -12,7 +12,7 @@ import { useProxies } from '@/stores/proxies';
 import { useSettings, useUi } from '@/stores/settings';
 import { Button, cx, Empty, IconButton, Menu, PageHeader, SearchField, Segmented, Select, Sheet, Skeleton, Toolbar } from '@/ui';
 import { confirm, toast } from '@/ui/toast';
-import { cleanCols, type Col, colsFor, ColumnsSheet, DEFAULT_COLS, Head, PhoneRow, TableRow, TABLET_COLS, TABLET_W, template } from './columns';
+import { cleanCols, type Col, colsFor, ColumnsSheet, DEFAULT_COLS, Head, PhoneRow, SMALL_COLS, SMALL_W, TableRow, TABLET_COLS, TABLET_W, template } from './columns';
 import { Detail } from './Detail';
 import { List } from './List';
 import { m } from './messages';
@@ -27,10 +27,10 @@ const NONE: readonly string[] = []; const NO_W: Record<string, number> = {};
 function useStableSet(list: readonly string[]): readonly string[] { const key = list.join('\n'); return useMemo(() => list, [key]); } // eslint-disable-line
 
 export default function Page() {
-  const t = useM(m); const c0 = useM(common); const phone = usePhone(); const wide = useMedia('(min-width: 1400px)'); const coarse = useMedia('(pointer: coarse)'); const canWrite = useCanWrite();
+  const t = useM(m); const c0 = useM(common); const phone = usePhone(); const wide = useMedia('(min-width: 1400px)'); const small = useMedia('(max-width: 899px)'); const coarse = useMedia('(pointer: coarse)'); const canWrite = useCanWrite();
   const active = useConnections((s) => s.active); const closed = useConnections((s) => s.closed); const loaded = useConnections((s) => s.loaded); const paused = useConnections((s) => s.paused); const now = useConnections((s) => s.at); const stream = useConnections((s) => s.stream);
   const names = useSettings((s) => s.deviceNames); const closedLimit = useSettings((s) => s.closedLimit);
-  const rawName = useDeviceName(); const nameOf = useMemo(() => (ip: string) => (ip ? rawName(ip) : t.router), [rawName, t]);
+  const nameOf = useDeviceName();
   const { params } = useLocation(); const [tab, setTab] = useParam('tab'); const isClosed = tab === 'closed';
   const f: Filters = useMemo(() => ({ device: params.device ?? '', net: params.net ?? '', via: params.via ?? '', rule: params.rule ?? '', host: params.host ?? '', state: isClosed ? '' : params.state ?? '' }), [params.device, params.net, params.via, params.rule, params.host, params.state, isClosed]);
   const by: GroupBy = GROUPS.includes(params.group as GroupBy) ? (params.group as GroupBy) : '';
@@ -93,13 +93,19 @@ export default function Page() {
 
   /* ---- details ---- */
   const [detail, setDetail] = useState<Conn | null>(null);
-  const current = useMemo(() => (detail ? active.find((c) => c.id === detail.id) ?? closed.find((c) => c.id === detail.id) ?? detail : null), [detail, active, closed]);
+  const seen = useRef<Conn | null>(null);
+  const current = useMemo(() => {
+    if (!detail) return (seen.current = null);
+    const p = seen.current?.id === detail.id ? seen.current : detail;
+    // In neither list: closed, and the closed list is switched off, cleared or full. Before the first snapshot both lists are empty and say nothing.
+    return (seen.current = active.find((c) => c.id === p.id) ?? closed.find((c) => c.id === p.id) ?? (loaded && !p.closedAt ? { ...p, upSpeed: 0, downSpeed: 0, closedAt: now } : p));
+  }, [detail, active, closed, loaded]); // eslint-disable-line
   const open = useCallback((c: Conn) => setDetail(c), []);
 
   /* ---- columns ---- */
   const [savedCols, setSavedCols] = useUi<Col[]>(wide ? 'con.cols' : 'con.cols.tablet', NONE as Col[]); const [savedW, setSavedW] = useUi<Record<string, number>>(wide ? 'con.widths' : 'con.widths.tablet', NO_W); const [dragW, setDragW] = useState<Record<string, number> | null>(null);
-  const baseCols = useMemo(() => cleanCols(savedCols, wide ? DEFAULT_COLS : TABLET_COLS), [savedCols, wide]); const cols = useMemo(() => colsFor(baseCols, isClosed), [baseCols, isClosed]);
-  const chosen = dragW ?? savedW; const widths = useMemo(() => (wide ? chosen : { ...TABLET_W, ...chosen }), [wide, chosen]); const tpl = template(cols, widths);
+  const baseCols = useMemo(() => cleanCols(savedCols, wide ? DEFAULT_COLS : small ? SMALL_COLS : TABLET_COLS), [savedCols, wide, small]); const cols = useMemo(() => colsFor(baseCols, isClosed), [baseCols, isClosed]);
+  const chosen = dragW ?? savedW; const widths = useMemo(() => (wide ? chosen : { ...TABLET_W, ...(baseCols === SMALL_COLS && SMALL_W), ...chosen }), [wide, chosen, baseCols]); const tpl = template(cols, widths);
   const [colsOpen, setColsOpen] = useState(false); const [filtersOpen, setFiltersOpen] = useState(false);
 
   /* ---- filter options ---- */
@@ -110,7 +116,7 @@ export default function Page() {
   const with0 = (first: { value: string; label: string }[], list: readonly string[], cur: string, label: (v: string) => string) => [...first, ...(cur && !list.includes(cur) && !first.some((x) => x.value === cur) ? [cur, ...list] : list).map((value) => ({ value, label: label(value) }))];
   const devValue = f.device && (devices.find((ip) => addressesOf(f.device, names).has(ip)) ?? f.device);
   const viaLabel = (v: string) => (v === NOT_DIRECT ? t.notDirect : v === 'DIRECT' ? t.direct : v === 'REJECT' ? t.rejected : v);
-  const devLabel = (v: string) => (v === ROUTER || v === '' ? t.router : rawName(v));
+  const devLabel = (v: string) => nameOf(v === ROUTER ? '' : v);
   const chips: [string, string][] = [];
   if (f.device) chips.push(['device', devLabel(f.device)]); if (f.net) chips.push(['net', f.net.toUpperCase()]); if (f.via) chips.push(['via', viaLabel(f.via)]); if (f.rule) chips.push(['rule', f.rule.replace(',', ' ')]); if (f.host) chips.push(['host', f.host]); if (f.state === 'idle') chips.push(['state', t.idleOnly]);
   const filtered = chips.length > 0 || !!q.trim();
@@ -118,7 +124,7 @@ export default function Page() {
 
   const label = { device: t.device, via: t.via, rule: t.rule, net: t.net, state: t.state };
   const fields: Record<'device' | 'via' | 'rule' | 'net' | 'state' | 'group', ReactNode> = {
-    device: <Select label={t.device} value={devValue} onChange={(v) => set({ device: v || undefined })} options={with0([{ value: '', label: t.anyDevice }], devices.map(deviceParam), devValue ? deviceParam(devValue) : '', devLabel)} />,
+    device: <Select label={t.device} value={f.device ? deviceParam(devValue) : ''} onChange={(v) => set({ device: v || undefined })} options={with0([{ value: '', label: t.anyDevice }], devices.map(deviceParam), f.device ? deviceParam(devValue) : '', devLabel)} />,
     via: <Select label={t.via} value={f.via} onChange={(v) => set({ via: v || undefined })} options={with0([{ value: '', label: t.anyVia }, { value: NOT_DIRECT, label: t.notDirect }], vias, f.via, viaLabel)} />,
     rule: <Select label={t.rule} value={f.rule} onChange={(v) => set({ rule: v || undefined })} options={with0([{ value: '', label: t.anyRule }], rules, f.rule, (v) => v.replace(',', ' '))} />,
     net: <Segmented block={!wide} label={t.net} value={f.net} onChange={(v) => set({ net: v || undefined })} options={[{ value: '', label: t.anyNet }, { value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]} />,

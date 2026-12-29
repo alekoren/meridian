@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '@/api/client';
 import type { Connection } from '@/api/types';
 import { compileFilter } from '@/app/hooks';
-import { connsToCsv, groupConns, haystack, holdOrder, matcher, rawConn, rulePayloadFor, sortConns, yamlRule } from '@/features/connections/model';
+import { connsToCsv, groupConns, haystack, holdOrder, matcher, rawConn, resolvedLate, rulePayloadFor, sortConns, yamlRule } from '@/features/connections/model';
 import { closeConnections, type Conn, exitOf, ingest, resetConnectionsForTest, openNow, setPaused, useConnections } from '@/stores/connections';
 import { deviceStats, speedSeries } from '@/stores/deviceStats';
 
@@ -25,6 +25,10 @@ describe('ingest', () => {
     expect(S().active.map((c) => c.downSpeed)).toEqual([1000, 150]);
     expect(deviceStats().get('192.168.1.20')).toMatchObject({ down: 2300, active: 2, count: 2 });
     expect(speedSeries(['192.168.1.20']).down).toEqual([0, 1150]);
+  });
+  it('shows no invented peak when a late snapshot is followed closely by the next one', () => {
+    const at = [1000, 2000, 3950, 4000, 5000]; const speeds = at.map((now, i) => { ingest(snap(raw('1', { download: i * 1e6 })), now); return S().active[0]!.downSpeed; });
+    expect(Math.max(...speeds)).toBe(1e6); expect(speeds.at(-1)).toBe(1e6);
   });
   it('keeps the same object for idle connections and tracks silence', () => {
     ingest(snap(raw('1')), 1000); ingest(snap(raw('1')), 2000); const a = S().active[0]; ingest(snap(raw('1')), 3000);
@@ -119,5 +123,18 @@ describe('export and rules', () => {
     expect(yamlRule('IP-CIDR', '1.2.3.4/32', 'G', '192.168.1.2/32')).toBe('- AND,((SRC-IP-CIDR,192.168.1.2/32),(IP-CIDR,1.2.3.4/32,no-resolve)),G');
     expect(yamlRule('DOMAIN', 'a.b', "It's: x")).toBe("- 'DOMAIN,a.b,It''s: x'");
     expect(yamlRule('IP-CIDR', '2001:db8::1/128', 'DIRECT')).toBe('- IP-CIDR,2001:db8::1/128,DIRECT,no-resolve');
+  });
+});
+
+describe('rule from a connection', () => {
+  const conn = (m: Partial<Connection['metadata']>) => { resetConnectionsForTest(); ingest(snap(raw('1', { m })), 1000); return S().active[0]!; };
+  it('uses the sniffed name, which is what the core compares', () => {
+    const c = conn({ host: 'front.example.org', sniffHost: 'video.example.com' });
+    expect([rulePayloadFor(c, 'DOMAIN'), rulePayloadFor(c, 'DOMAIN-SUFFIX')]).toEqual(['video.example.com', 'example.com']);
+    expect(rulePayloadFor(conn({ host: '203.0.113.7', sniffHost: 'video.example.com' }), 'IP-CIDR')).toBe('203.0.113.7/32');
+  });
+  it('knows when an IP rule at the top cannot match', () => {
+    const late = (host: string, dnsMode: string) => resolvedLate(conn({ host, dnsMode, destinationIP: '203.0.113.7' } as Partial<Connection['metadata']>));
+    expect([late('a.example.com', 'normal'), late('a.example.com', 'fake-ip'), late('a.example.com', 'redir-host'), late('a.example.com', 'hosts'), late('', 'normal'), late('203.0.113.7', 'normal')]).toEqual([true, true, false, false, false, false]);
   });
 });

@@ -1,6 +1,6 @@
 import { EllipsisVertical, Link2, MonitorSmartphone, Pencil, SearchX } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFilter } from '@/app/hooks';
+import { useDeviceName, useFilter } from '@/app/hooks';
 import { href, navigate, useParam } from '@/app/router';
 import { common, useM } from '@/i18n';
 import { ago, bytes, speed } from '@/lib/format';
@@ -18,8 +18,8 @@ import './devices.css';
 
 export default function Page() {
   const t = useM(m); const c = useM(common); const [ip] = useParam('ip');
-  const loaded = useConnections((s) => s.loaded); const tick = useDeviceStats((s) => s.tick); const names = useSettings((s) => s.deviceNames);
-  const all = useMemo(() => mergeDevices(deviceStats(), names, t.router), [tick, names, t]); // eslint-disable-line
+  const loaded = useConnections((s) => s.loaded); const tick = useDeviceStats((s) => s.tick); const names = useSettings((s) => s.deviceNames); const own = useDeviceName()('');
+  const all = useMemo(() => mergeDevices(deviceStats(), names, own), [tick, names, own]); // eslint-disable-line
   if (ip) {
     const want = addressesOf(ip, names); const d = all.find((x) => x.ips.some((a) => want.has(a)));
     return <DevicePage key={ip} d={d ?? { key: ip, name: ip, ips: [ip], router: false, named: false, up: 0, down: 0, count: 0, active: 0, upSpeed: 0, downSpeed: 0, firstSeen: 0, lastSeen: 0, exits: [], trimmed: false }} />;

@@ -61,7 +61,8 @@ export function exitOf(chains: readonly string[]): string {
 const sameMeta = (a: Connection['metadata'], b: Connection['metadata']) => a.host === b.host && a.sniffHost === b.sniffHost && a.destinationIP === b.destinationIP;
 
 export function ingest(s: ConnectionsSnapshot, now = Date.now()) {
-  const dt = lastAt ? Math.max(0.25, (now - lastAt) / 1000) : 0;
+  // The core sends once a second. A snapshot that arrives sooner was held up on the way and still covers a whole second.
+  const dt = lastAt ? Math.max(1, (now - lastAt) / 1000) : 0;
   const first = lastAt === 0;
   lastAt = now;
   const seen = seenAt || now; seenAt = now;
