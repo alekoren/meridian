@@ -3,7 +3,8 @@ import { api } from '@/api/client';
 import type { Rule } from '@/api/types';
 import { queryName } from '@/features/dns/explain';
 import { configLine, neverHit, risk } from '@/features/rules/meta';
-import { setRulesDisabled, toRows, useRules } from '@/stores/rules';
+import { loadRules, setRulesDisabled, toRows, useRules } from '@/stores/rules';
+import { connect, saveBackend } from '@/stores/session';
 
 const rule = (type: string, payload: string, proxy: string, disabled = false, hitCount = 0): Rule => ({ type, payload, proxy, size: -1, extra: { disabled, hitCount, hitAt: '1970-01-01T00:00:00Z', missCount: 0, missAt: '1970-01-01T00:00:00Z' } }) as Rule;
 const list = () => [rule('Domain', 'a.com', 'P'), rule('DomainSuffix', 'b.com', 'DIRECT'), rule('Match', '', 'P')].map((r, index) => ({ ...r, index }) as Rule);
@@ -33,6 +34,14 @@ describe('switching rules off', () => {
     const rows = toRows(list(), []); vi.spyOn(api, 'rules').mockResolvedValue({ rules: list() }); vi.spyOn(api, 'disableRules').mockResolvedValue(undefined as never);
     await expect(setRulesDisabled([rows[0]!], true)).rejects.toThrow('not-applied');
   });
+});
+
+it('does not show the rules of the core that was left', async () => {
+  vi.restoreAllMocks(); let refuse = (_: Error) => {};
+  vi.stubGlobal('fetch', () => new Promise(() => {})); vi.spyOn(api, 'rules').mockResolvedValue({ rules: list() }); vi.spyOn(api, 'ruleProviders').mockReturnValue(new Promise((_, no) => { refuse = no; }));
+  const [a, b] = ['a', 'b'].map((name) => saveBackend({ name, url: `http://${name}.test`, secret: '' })); void connect(a!); const load = loadRules(); await Promise.resolve();
+  void connect(b!); refuse(new Error('aborted')); await load; vi.unstubAllGlobals();
+  expect(useRules.getState()).toMatchObject({ loaded: false, rules: [] });
 });
 
 describe('rule meaning', () => {

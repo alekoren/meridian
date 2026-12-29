@@ -18,7 +18,7 @@ export const useRules = create<State>()(() => empty);
 const set = useRules.setState;
 const get = useRules.getState;
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const same = (a: Rule, b: Rule | undefined) => !!b && a.type === b.type && a.payload === b.payload && a.proxy === b.proxy;
+export const same = (a: Rule, b: Rule | undefined) => !!b && a.type === b.type && a.payload === b.payload && a.proxy === b.proxy;
 const equal = (a: RuleRow | undefined, b: Rule, index: number) => !!a && a.index === index && same(a, b) && a.size === b.size && a.extra?.hitCount === b.extra?.hitCount && a.extra?.missCount === b.extra?.missCount && a.extra?.disabled === b.extra?.disabled && a.extra?.hitAt === b.extra?.hitAt;
 /** Unchanged rows keep their identity, so memoised rows do not render again. */
 export const toRows = (list: Rule[] | null | undefined, old: RuleRow[]): RuleRow[] => (list ?? []).map((x, i) => { const index = x.index ?? i; return equal(old[i], x, index) ? old[i]! : { ...x, index }; });
@@ -33,11 +33,11 @@ let edits = 0;
 export function loadRules(): Promise<void> {
   const epoch = useSession.getState().epoch; if (loading && loadingEpoch === epoch) return loading;
   const mine: Promise<void> = (async () => {
-    const seen = edits;
+    const seen = edits; const core = owner;
     try {
       let providersError: string | null = null;
       const [r, p] = await Promise.all([api.rules(), api.ruleProviders().catch((e) => { providersError = text(e); return null; })]);
-      if (epoch !== useSession.getState().epoch) return;
+      if (core !== owner || epoch !== useSession.getState().epoch) return; // the epoch only grows once the other core answers
       set((s) => ({ loaded: true, error: null, rules: seen !== edits && s.loaded ? s.rules : toRows(r?.rules, s.rules), providers: p ? Object.values(p.providers ?? {}) : s.providers, providersError }));
     } catch (e) { if (!(e instanceof ApiError && e.kind === 'aborted') && epoch === useSession.getState().epoch) set({ error: text(e) }); }
   })().finally(() => { if (loading === mine) loading = null; });

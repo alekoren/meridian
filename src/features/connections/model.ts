@@ -121,9 +121,11 @@ function payloadFor(c: Conn, kind: RuleKind): string {
     case 'PROCESS-NAME': return m.process.includes(',') ? '' : m.process;
   }
 }
-/** One YAML list item for `rules:`. Quoted when plain YAML would misread it. `source` limits the rule to one device address. */
+/** Quoted when plain YAML would misread it. */
+export const yamlText = (s: string) => (/: |:$| #|^\s|\s$|[\\"'\n\t]/.test(s) ? `'${s.replaceAll("'", "''")}'` : s);
+/** One YAML list item for `rules:`. `source` limits the rule to one device address. */
 export function yamlRule(kind: RuleKind, payload: string, target: string, source = ''): string {
   const tail = kind === 'IP-CIDR' ? ',no-resolve' : '';
   const s = source && kind !== 'SRC-IP-CIDR' ? `AND,((SRC-IP-CIDR,${source}),(${kind},${payload}${tail})),${target}` : `${kind},${payload},${target}${tail}`;
-  return `- ${/: |:$| #|^\s|\s$|[\\"'\n\t]/.test(s) ? `'${s.replaceAll("'", "''")}'` : s}`;
+  return `- ${yamlText(s)}`;
 }
