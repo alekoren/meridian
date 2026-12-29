@@ -9,7 +9,7 @@ import { useSettings } from '@/stores/settings';
 import { useTraffic } from '@/stores/traffic';
 import { Button, cx, Empty, Menu, Sheet, Skeleton } from '@/ui';
 import { Sparkline } from '@/ui/charts';
-import { dismissToast, useConfirm, useToasts } from '@/ui/toast';
+import { dismissConfirm, dismissToast, useConfirm, useToasts } from '@/ui/toast';
 import { glide } from './hooks';
 import { NAV, navMsgs } from './nav';
 import { Palette, usePalette } from './Palette';
@@ -108,7 +108,7 @@ export function App() {
   // On a low screen the side menu scrolls: keep the current section in sight.
   useEffect(() => { document.querySelector('.side .nav-link.is-on')?.scrollIntoView({ block: 'nearest' }); }, [route, shell]);
   // Back and shortcuts can change the section under an open window that belongs to the previous one.
-  useEffect(() => { setMore(false); usePalette.getState().set(false); useConfirm.getState().req?.resolve(false); useConfirm.setState({ req: null }); }, [route]);
+  useEffect(() => { setMore(false); usePalette.getState().set(false); dismissConfirm(); }, [route]);
   const Page = pages[route];
   if (!shell || !activeBackend()) return <><Boundary fallback={(reset) => <Empty icon={WifiOff} title={t.crash} action={<Button onClick={reset}>{c.retry}</Button>} />}><Suspense fallback={null}><Setup /></Suspense></Boundary><Toasts /><Confirm /></>;
   const link = (r: Route, I: (typeof NAV)[number]['icon'], cls = '') => <a key={r} href={href(r)} className={cx('nav-link', cls, route === r && 'is-on')} aria-current={route === r ? 'page' : undefined} title={n[r]} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); setMore(false); if (route === r) scrollTo({ top: 0, behavior: glide() }); else navigate(r); }}><I size={19} strokeWidth={1.8} /><span>{n[r]}</span></a>;

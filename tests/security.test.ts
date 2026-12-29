@@ -3,7 +3,7 @@ import type { Conn } from '@/stores/connections';
 import { rulePayloadFor } from '@/features/connections/model';
 import { readJson, removeKey, writeJson } from '@/lib/storage';
 import { boot, useSession } from '@/stores/session';
-import { useConfirm } from '@/ui/toast';
+import { dismissConfirm, useConfirm } from '@/ui/toast';
 
 const HOME = { id: 'home', name: 'Home', url: 'http://192.168.1.1:9090', secret: 'right' };
 const core = () => useSession.getState().backends.find((b) => b.id === 'home');
@@ -44,6 +44,7 @@ describe('login by link', () => {
   it('to an unknown core asks first, and a refusal opens the saved one', async () => {
     open('/?hostname=panel.example.net&port=443&https=1&secret=x&label=Home'); const done = boot();
     await vi.waitFor(() => expect(useConfirm.getState().req).not.toBeNull());
+    dismissConfirm(); // the first render of the panel and the change of section after the link must not answer for the user
     expect(useConfirm.getState().req!.body).toContain('https://panel.example.net'); expect(sent).toEqual([]);
     useConfirm.getState().req!.resolve(false); await done;
     expect(useSession.getState().backends).toEqual([HOME]); expect(useSession.getState().activeId).toBe('home'); expect(sent.every(([to]) => to === HOME.url)).toBe(true);

@@ -192,7 +192,7 @@ async function openLink(b: Omit<Backend, 'id'>): Promise<boolean> {
   const { backends, status } = useSession.getState(); const known = backends.find((x) => x.url === b.url);
   if (!known) {
     const t = getM(m);
-    if (backends.length && b.url !== location.origin && !(await confirm({ title: t.linkAsk, body: t.linkBody(b.url), confirmLabel: t.linkGo }))) return false;
+    if (backends.length && b.url !== location.origin && !(await confirm({ title: t.linkAsk, body: t.linkBody(b.url), confirmLabel: t.linkGo, keep: true }))) return false;
     await connect(saveBackend(b)); return true;
   }
   if (b.secret && b.secret !== known.secret) {
