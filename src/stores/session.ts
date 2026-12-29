@@ -27,10 +27,13 @@ interface Session {
   epoch: number;
   /** names of API features the running core rejected as unknown */
 }
-/** Only well-formed http(s) entries: the list may come from another version or be edited by hand. */
+/**
+ * Only well-formed http(s) entries: the list may come from another version or be edited by hand.
+ * A space after the secret: the browser drops it from the header but not from a stream address, so everything but live data would work.
+ */
 export const cleanBackends = (x: unknown): Backend[] => (Array.isArray(x) ? x : []).flatMap((b: Partial<Backend> | null) => {
   if (!b || typeof b.id !== 'string' || typeof b.url !== 'string' || !/^https?:\/\//i.test(b.url)) return [];
-  return [{ id: b.id, url: b.url, name: typeof b.name === 'string' ? b.name : b.url, secret: typeof b.secret === 'string' ? b.secret : '' }];
+  return [{ id: b.id, url: b.url, name: typeof b.name === 'string' ? b.name : b.url, secret: typeof b.secret === 'string' ? b.secret.trimEnd() : '' }];
 });
 const saved = readJson<{ backends?: Backend[]; activeId?: string | null }>('backends', {});
 export const useSession = create<Session>()(() => ({
@@ -74,11 +77,14 @@ export async function probe(b: Pick<Backend, 'url' | 'secret'>): Promise<string>
 const whole = (c: Configs): Configs => ({ ...c, tun: { ...c?.tun, enable: !!c?.tun?.enable } });
 
 let run = 0;
+/** Set only while a retry is waiting. */
 let retry: ReturnType<typeof setTimeout> | undefined;
+/** The entry the current transport was made for. */
+let used: Backend | null = null;
 let stopWatch: (() => void) | undefined;
 export async function connect(id: string) {
-  const me = ++run;
-  clearTimeout(retry); stopWatch?.(); stopWatch = undefined;
+  const me = ++run; used = null;
+  clearTimeout(retry); retry = undefined; stopWatch?.(); stopWatch = undefined;
   const b = useSession.getState().backends.find((x) => x.id === id);
   setTransport(null);
   onReset.forEach((f) => f());
@@ -87,7 +93,7 @@ export async function connect(id: string) {
   persist();
   const t = await makeTransport(b);
   if (me !== run) { t.dispose(); return; }
-  setTransport(t);
+  setTransport(t); used = b;
   await handshake(me, 0);
 }
 async function handshake(me: number, tries: number) {
@@ -106,9 +112,12 @@ async function handshake(me: number, tries: number) {
     const wasOnline = ['lost', 'online'].includes(useSession.getState().status);
     useSession.setState({ status: wasOnline ? 'lost' : 'failed', error: { kind: err.kind, message: err.message } });
     // A wrong secret or mixed content will not fix itself.
-    if (err.kind !== 'unauthorized' && err.kind !== 'mixed') retry = setTimeout(() => void handshake(me, tries + 1), Math.min(15_000, 1500 * 1.5 ** tries));
+    if (err.kind !== 'unauthorized' && err.kind !== 'mixed') retry = setTimeout(() => { retry = undefined; void handshake(me, tries + 1); }, Math.min(15_000, 1500 * 1.5 ** tries));
   }
 }
+/** The device woke up or the network is back: do not sit out the pause between retries. */
+const wake = () => { if (retry === undefined || document.visibilityState === 'hidden') return; clearTimeout(retry); retry = undefined; void handshake(run, 0); };
+if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', wake); addEventListener('online', wake); }
 /** /traffic ticks every second: silence means the link or the core is gone. */
 function watch(me: number) {
   stopWatch?.();
@@ -157,7 +166,12 @@ export function adoptBackends(raw: string | null) {
   if (was && !was.demo && (was.url !== now?.url || was.secret !== now.secret)) void connect(now ? now.id : '');
 }
 if (typeof addEventListener === 'function') addEventListener('storage', (e) => { if (e.key === 'meridian:backends') adoptBackends(e.newValue); });
-export const reconnect = () => { const id = useSession.getState().activeId; if (id) void connect(id); };
+/** Same core, same address and secret: what was collected so far stays on screen. */
+export const reconnect = () => {
+  const b = activeBackend(); if (!b) return;
+  if (!used || used.id !== b.id || used.url !== b.url || used.secret !== b.secret) { void connect(b.id); return; }
+  clearTimeout(retry); retry = undefined; stopWatch?.(); stopWatch = undefined; void handshake(++run, 0);
+};
 export async function refreshConfigs() { const configs = whole(await api.configs()); useSession.setState({ configs }); return configs; }
 /** PATCH then re-read, because the core answers 204 even when a port fails to bind. */
 export async function patchConfigs(p: ConfigsPatch) { await api.patchConfigs(p); return refreshConfigs(); }
@@ -172,8 +186,9 @@ export function readUrlBackend(href: string): Omit<Backend, 'id'> | null {
   const p = new URLSearchParams(u.search);
   const h = u.hash.indexOf('?');
   if (h >= 0) new URLSearchParams(u.hash.slice(h + 1)).forEach((v, k) => { if (!p.has(k) && k !== 'host' && k !== 'backend') p.set(k, v); });
+  const secret = p.get('secret')?.trimEnd();
   const host = p.get('hostname') ?? p.get('host') ?? p.get('backend');
-  if (!host) return p.get('secret') && /^https?:$/.test(u.protocol) ? { name: u.host, url: u.origin, secret: p.get('secret')! } : null;
+  if (!host) return secret && /^https?:$/.test(u.protocol) ? { name: u.host, url: u.origin, secret } : null;
   const proto = p.has('https') || p.get('protocol') === 'https' ? 'https' : p.has('http') || p.get('protocol') === 'http' ? 'http' : u.protocol === 'https:' ? 'https' : 'http';
   const bare = host.replace(/^https?:\/\//, '');
   const full = bare.includes(':') && !bare.includes('.') && !bare.startsWith('[') && bare.split(':').length > 2 ? `[${bare}]` : bare;
@@ -181,7 +196,7 @@ export function readUrlBackend(href: string): Omit<Backend, 'id'> | null {
   const path = p.get('secondaryPath') ?? '';
   try {
     const url = normalizeUrl(`${/^https?:\/\//.test(host) ? host.split('://')[0] : proto}://${full}${port && !/:\d+$/.test(full) ? `:${port}` : ''}${path && !path.startsWith('/') ? '/' : ''}${path}`);
-    return { name: p.get('label') || new URL(url).host, url, secret: p.get('secret') ?? p.get('token') ?? '' };
+    return { name: p.get('label') || new URL(url).host, url, secret: secret ?? p.get('token')?.trimEnd() ?? '' };
   } catch { return null; }
 }
 /**
@@ -209,7 +224,7 @@ export async function boot() {
   if (__DEMO__) { const id = saveBackend({ id: 'demo', name: useSettings.getState().lang === 'ru' ? 'Демо' : 'Demo', url: 'demo', secret: '', demo: true }); await connect(id); return; }
   const fromUrl = readUrlBackend(location.href);
   if (fromUrl || /[?&](secret|token)=/.test(location.href)) {
-    // never leave the secret in the address bar or history
+    // Not in the address bar nor behind Back. The browser's own history keeps the first address: a page cannot remove it.
     try { history.replaceState(null, '', location.pathname + location.hash.replace(/\?.*$/, '')); } catch { /* sandboxed */ }
   }
   if (fromUrl && await openLink(fromUrl)) return;

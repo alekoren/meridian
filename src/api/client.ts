@@ -70,12 +70,14 @@ export class HttpTransport implements Transport {
     let ws: WebSocket | null = null;
     let stopped = false;
     let tries = 0;
+    let since = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const url = this.backend.url.replace(/^http/, 'ws') + path + qs({ ...query, token: this.backend.secret || undefined });
     const open = () => {
       if (stopped) return;
       clearTimeout(timer);
       onState?.(tries ? 'retrying' : 'connecting');
+      since = Date.now();
       try { ws = new WebSocket(url); } catch { schedule(); return; }
       const me = ws;
       me.onopen = () => { if (me === ws) { tries = 0; onState?.('open'); } };
@@ -85,7 +87,8 @@ export class HttpTransport implements Transport {
     const schedule = () => { if (stopped) return; onState?.('retrying'); timer = setTimeout(open, Math.min(15_000, 700 * 1.7 ** tries++) * (0.8 + Math.random() * 0.4)); };
     // Phones freeze sockets in the background: reconnect at once when the user returns.
     const wake = () => { if (document.visibilityState === 'visible' && !stopped && (!ws || ws.readyState > 1)) { tries = 0; open(); } };
-    const reopen = () => { if (stopped || ws?.readyState !== 1) return; const w = ws; ws = null; tries = 0; w.close(); open(); };
+    // A socket that is still connecting gets ten seconds: the browser itself may wait for minutes.
+    const reopen = () => { if (stopped || !ws || ws.readyState > 1 || (ws.readyState === 0 && Date.now() - since < 10_000)) return; const w = ws; ws = null; tries = 0; w.close(); open(); };
     this.reopeners.add(reopen);
     let sleep: ReturnType<typeof setTimeout> | undefined;
     const hide = () => { clearTimeout(sleep); if (document.visibilityState === 'hidden' && pauseWhenHidden()) sleep = setTimeout(() => { if (document.visibilityState !== 'hidden' || stopped) return; clearTimeout(timer); const w = ws; ws = null; w?.close(); }, 60_000); };
@@ -93,7 +96,7 @@ export class HttpTransport implements Transport {
     document.addEventListener('visibilitychange', wake); addEventListener('online', wake);
     const stop = () => { if (stopped) return; stopped = true; this.reopeners.delete(reopen); clearTimeout(timer); clearTimeout(sleep); document.removeEventListener('visibilitychange', hide); document.removeEventListener('visibilitychange', wake); removeEventListener('online', wake); this.life.signal.removeEventListener('abort', stop); const w = ws; ws = null; w?.close(); };
     this.life.signal.addEventListener('abort', stop);
-    if (!this.life.signal.aborted && !isMixedContent(this.backend.url)) open();
+    if (!this.life.signal.aborted && !isMixedContent(this.backend.url)) { hide(); open(); }
     return stop;
   }
   /** A network change or a sleeping phone can leave sockets that look open but never deliver: replace them. */
