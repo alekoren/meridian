@@ -31,6 +31,7 @@
 /* group detail */
 .prx-detail { min-width: 0; } .prx-detail > .toolbar { flex-wrap: nowrap; padding-top: 0; }
 .prx-title { display: flex; align-items: center; gap: var(--s2); flex: 1; min-width: 0; min-height: var(--ctl); } .prx-title h2 { font-size: var(--fs-xl); } .prx-title svg { color: var(--faint); }
+@media (min-width: 700px) and (max-width: 900px) { .prx-title { flex-wrap: wrap; row-gap: 2px; } .prx-title h2 { flex: 0 1 100%; } }
 .prx-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); margin-bottom: var(--s3); }
 .prx-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 2px; } .prx-hop { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; } .prx-hop > svg { color: var(--faint); }
 .prx-chip { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface); font-weight: 530; } .prx-chip.is-leaf { background: var(--accent-bg); border-color: transparent; color: var(--accent); font-weight: 600; }
