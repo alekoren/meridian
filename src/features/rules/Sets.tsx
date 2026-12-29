@@ -34,7 +34,7 @@ export function Sets() {
       <div className="rul-set">
         <div className="grow">
           <b className="wrap-any">{p.name}</b>
-          <div className="rul-setmeta num"><span>{t.records(p.ruleCount, int(p.ruleCount))}</span><span>{kind}, {from}</span>{canUpdate(p) && <span title={at > 0 ? dateTime(at) : undefined}>{at > 0 ? t.updated(ago(at)) : t.neverUpdated}</span>}{n ? <a href={href('rules', { q: `RULE-SET,${p.name}` })}>{t.usedBy(n)}</a> : <span>{t.unused}</span>}</div>
+          <div className="rul-setmeta num"><span>{t.records(p.ruleCount, int(p.ruleCount))}</span><span>{kind}, {from}</span>{canUpdate(p) && <span title={at > 0 ? dateTime(at) : undefined}>{at > 0 ? t.updated(ago(at)) : t.neverUpdated}</span>}{n ? <a href={href('rules', { q: `RULE-SET,${p.name}`, all: '1' })}>{t.usedBy(n)}</a> : <span>{t.unused}</span>}</div>
           {bad ? <p className="form-error wrap-any" role="alert">{t.failed(bad)}. {p.ruleCount > 0 ? t.keepOld : t.emptySet}</p> : p.ruleCount === 0 && <p className="rul-warn">{t.emptySet}</p>}
         </div>
         {write && canUpdate(p) && <IconButton icon={RefreshCw} label={t.updateOne(p.name)} busy={busyProviders.has(p.name)} disabled={busyProviders.has(p.name)} onClick={() => void one(p.name)} />}

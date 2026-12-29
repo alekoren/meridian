@@ -7,14 +7,15 @@ import { navMsgs } from '@/app/nav';
 import { href, navigate, useParam } from '@/app/router';
 import { common, getM, useM } from '@/i18n';
 import { ago, dateTime, int, percent } from '@/lib/format';
+import { yamlText } from '@/features/connections/model';
 import { useProxies } from '@/stores/proxies';
-import { loadRules, type RuleRow, setRulesDisabled, useRules } from '@/stores/rules';
+import { loadRules, type RuleRow, same, setRulesDisabled, useRules } from '@/stores/rules';
 import { useUi } from '@/stores/settings';
 import { Badge, Button, cx, Empty, IconButton, KeyValues, SearchField, Segmented, Select, Sheet, Skeleton, Switch, Toolbar, PageHeader } from '@/ui';
 import { copy, confirm, toast } from '@/ui/toast';
 import { useSettings } from '@/stores/settings';
 import { VirtualList } from '@/ui/VirtualList';
-import { configLine, isBlock, m, neverHit, risk, type SortKey, type StateKey, typeMsgs } from './meta';
+import { configLine, hidesWords, isBlock, m, neverHit, risk, type SortKey, type StateKey, typeMsgs } from './meta';
 import { Sets } from './Sets';
 import './rules.css';
 
@@ -42,12 +43,12 @@ const Target = ({ rule }: { rule: Rule }) => {
   const group = useProxies((s) => rule.type !== 'SubRules' && s.groups.includes(rule.proxy));
   return group ? <a className="rul-to truncate" href={href('proxies', { group: rule.proxy })} title={rule.proxy} onClick={(e) => e.stopPropagation()}>{rule.proxy}</a> : <span className={cx('rul-to truncate', isBlock(rule.proxy) && 'is-block')} title={rule.proxy}>{rule.proxy}</span>;
 };
-const Row = memo(function Row({ rule, entries, busy, canToggle, counts, onOpen }: { rule: RuleRow; entries?: number; busy: boolean; canToggle: boolean; counts: boolean; onOpen: (i: number) => void }) {
+const Row = memo(function Row({ rule, last, entries, busy, canToggle, counts, onOpen }: { rule: RuleRow; last: string; entries?: number; busy: boolean; canToggle: boolean; counts: boolean; onOpen: (r: RuleRow) => void }) {
   const t = useM(m); const names = useM(typeMsgs) as Record<string, string>; const off = !!rule.extra?.disabled; const x = rule.extra; const at = lastHit(rule); const n = entries ?? (rule.size > 0 ? rule.size : undefined);
   return (
-    <div className={cx('rul-row', off && 'is-off', !counts && 'no-counts')} onClick={() => onOpen(rule.index)}>
+    <div className={cx('rul-row', off && 'is-off', !counts && 'no-counts')} onClick={() => onOpen(rule)}>
       <span className="rul-no num">{rule.index + 1}</span>
-      <button type="button" className="rul-what" aria-haspopup="dialog" onClick={(e) => { e.stopPropagation(); onOpen(rule.index); }}>
+      <button type="button" className="rul-what" aria-haspopup="dialog" onClick={(e) => { e.stopPropagation(); onOpen(rule); }}>
         <b className={cx('wrap-any', rule.payload && 'mono')}>{rule.payload || t.everything}</b>
         <small>{names[rule.type] ?? rule.type}{n != null && <span className="num"> · {t.records(n, int(n))}</span>}{off && <Badge tone="fair">{t.offTag} {t.untilRestart}</Badge>}</small>
       </button>
@@ -55,7 +56,7 @@ const Row = memo(function Row({ rule, entries, busy, canToggle, counts, onOpen }
       {counts && x && <>
         <span className="rul-hit num" title={at ? dateTime(at) : undefined}><span className="rul-l">{x.hitCount ? t.hits(int(x.hitCount)) : t.none}</span><span className="rul-d">{x.hitCount ? int(x.hitCount) : '0'}</span></span>
         <span className="rul-miss num"><span className="rul-l">{t.misses(int(x.missCount))}</span><span className="rul-d">{int(x.missCount)}</span></span>
-        <span className="rul-last num">{at ? ago(at) : <span className="rul-d">–</span>}</span>
+        <span className="rul-last num">{last || <span className="rul-d">–</span>}</span>
       </>}
       {canToggle && <span className="rul-sw" onClick={(e) => e.stopPropagation()}><Switch checked={!off} disabled={busy} label={t.toggle(rule.index + 1)} onChange={(v) => void toggle([rule], !v)} /></span>}
     </div>
@@ -68,12 +69,13 @@ function Details({ rule, onClose, canToggle }: { rule: RuleRow | undefined; onCl
   const x = rule.extra; const at = lastHit(rule); const total = (x?.hitCount ?? 0) + (x?.missCount ?? 0); const line = configLine(rule); const n = set?.ruleCount ?? (rule.size > 0 ? rule.size : undefined);
   return (
     <Sheet open onClose={onClose} title={rule.payload || t.everything} subtitle={`№ ${rule.index + 1} · ${names[rule.type] ?? rule.type}`}
-      footer={<><Button icon={Copy} onClick={() => void copy(line)}>{t.copyLine}</Button>{canToggle && <Button variant={x?.disabled ? 'primary' : 'soft'} busy={busy} onClick={() => void toggle([rule], !x?.disabled)}>{x?.disabled ? c.on : t.turnOff}</Button>}</>}>
+      footer={<><Button icon={Copy} onClick={() => void copy(yamlText(line))}>{t.copyLine}</Button>{canToggle && <Button variant={x?.disabled ? 'primary' : 'soft'} busy={busy} onClick={() => void toggle([rule], !x?.disabled)}>{x?.disabled ? c.on : t.turnOff}</Button>}</>}>
       {x?.disabled && <p className="rul-note"><TriangleAlert size={16} />{t.offTag} {t.untilRestart}</p>}
       <KeyValues items={[
         [t.line, <code key="l" className="mono">{line}</code>], [t.colTo, rule.type === 'SubRules' ? `${t.subRule}: ${rule.proxy}` : rule.proxy], [t.entries, n != null && int(n)],
         [t.colHits, x && int(x.hitCount)], [t.colMiss, x && int(x.missCount)], [t.share, !!total && t.shareOf(percent(x!.hitCount / total), int(total))], [t.colLast, x && (at ? `${ago(at)}, ${dateTime(at)}` : t.none)],
       ]} />
+      {hidesWords(rule) && <p className="form-hint rul-gap">{t.words}</p>}
       {x && <p className="form-hint rul-gap">{t.since}</p>}
       <div className="rul-links">
         <Button onClick={() => navigate('connections', { rule: `${rule.type},${rule.payload}` })}>{t.openConns}</Button>
@@ -101,9 +103,9 @@ export default function RulesPage() {
 function RuleList() {
   const t = useM(m); const c = useM(common); const names = useM(typeMsgs) as Record<string, string>; const write = useCanWrite();
   const { rules, loaded, error, providers, busyRules } = useRules();
-  const [q, setQ] = useParam('q'); const [type, setType] = useState(''); const [target, setTarget] = useState(''); const [kept, keep] = useUi<StateKey>('rules.state', 'all', ['all', 'never', 'off']); const [sort, setSort] = useUi<SortKey>('rules.sort', 'order', ['order', 'hits', 'recent']); const [open, setOpen] = useState<number | null>(null);
-  // A link to certain rules must show them: the filter remembered from last time would hide them.
-  const [linked, setLinked] = useState(!!q); const state = linked ? 'all' : kept; const setState = (v: StateKey) => { setLinked(false); keep(v); };
+  const [q, setQ] = useParam('q'); const [type, setType] = useState(''); const [target, setTarget] = useState(''); const [kept, keep] = useUi<StateKey>('rules.state', 'all', ['all', 'never', 'off']); const [sort, setSort] = useUi<SortKey>('rules.sort', 'order', ['order', 'hits', 'recent']); const [open, setOpen] = useState<RuleRow | null>(null);
+  // A link to certain rules carries `all`: the filter remembered from last time would hide them.
+  const [all, setAll] = useParam('all'); const state = all ? 'all' : kept; const setState = (v: StateKey) => { if (all) setAll(''); keep(v); };
   const dq = useDeferredValue(q); const f = useFilter(dq);
   const counts = rules.some((r) => r.extra); const canToggle = write && counts;
   const types = useMemo(() => tally(rules.map((r) => r.type)), [rules]); const targets = useMemo(() => tally(rules.map((r) => r.proxy)), [rules]);
@@ -120,7 +122,10 @@ function RuleList() {
   }, [shape, offKey, type, target, state, sort, f]);
   const byIndex = useMemo(() => new Map(rules.map((r) => [r.index, r])), [rules]);
   const rows = useMemo(() => order.map((i) => byIndex.get(i)).filter((r) => r !== undefined), [order, byIndex]);
-  const onOpen = useCallback((i: number) => setOpen(i), []);
+  const onOpen = useCallback((r: RuleRow) => setOpen(r), []);
+  // Positions shift when the config is reloaded: the window must not turn to another rule.
+  const at = open ? byIndex.get(open.index) : undefined; const opened = open && same(open, at) ? at : undefined;
+  useEffect(() => { if (loaded && open && !opened) setOpen(null); }, [loaded, open, opened]);
   const filtered = !!(q || type || target || state !== 'all'); const reset = () => { setQ(''); setType(''); setTarget(''); setState('all'); };
   useEffect(() => { if (type && !types.some(([k]) => k === type)) setType(''); if (target && !targets.some(([k]) => k === target)) setTarget(''); }, [types, targets, type, target]);
 
@@ -142,9 +147,9 @@ function RuleList() {
       <p className="form-hint rul-how">{t.how} {counts ? t.since : t.old}</p>
       {rows.length ? <div className="rul-list">
         <div className={cx('rul-row rul-headrow', !counts && 'no-counts')} aria-hidden><span>{t.colNo}</span><span>{t.colWhat}</span><span>{t.colTo}</span>{counts && <><span>{t.colHits}</span><span>{t.colMiss}</span><span>{t.colLast}</span></>}<span /></div>
-        <VirtualList items={rows} keyOf={(r) => r.index} estimate={62} label={t.rules} render={(r) => <Row rule={r} entries={r.type === 'RuleSet' ? entries.get(r.payload) : undefined} busy={busyRules.has(r.index)} canToggle={canToggle} counts={counts} onOpen={onOpen} />} />
+        <VirtualList items={rows} keyOf={(r) => r.index} estimate={62} label={t.rules} render={(r) => <Row rule={r} last={lastHit(r) ? ago(lastHit(r)) : ''} entries={r.type === 'RuleSet' ? entries.get(r.payload) : undefined} busy={busyRules.has(r.index)} canToggle={canToggle} counts={counts} onOpen={onOpen} />} />
       </div> : <Empty icon={ListX} title={c.nothingFound} action={<Button onClick={reset}>{t.reset}</Button>}>{f.invalid ? t.badRegex : t.filteredBody}</Empty>}
-      <Details rule={open == null ? undefined : byIndex.get(open)} onClose={() => setOpen(null)} canToggle={canToggle} />
+      <Details rule={opened} onClose={() => setOpen(null)} canToggle={canToggle} />
     </>
   );
 }
