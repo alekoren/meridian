@@ -46,6 +46,8 @@ export const useConnections = create<State>()(() => empty);
 let live = new Map<string, Conn>();
 let closed: Conn[] = [];
 let lastAt = 0;
+/** time of the previous snapshot; unlike `lastAt` it survives a lost link */
+let seenAt = 0;
 let stop: (() => void) | undefined;
 export const targetOf = (c: Connection) => c.metadata.host || c.metadata.sniffHost || cleanIp(c.metadata.destinationIP) || '–';
 
@@ -62,6 +64,7 @@ export function ingest(s: ConnectionsSnapshot, now = Date.now()) {
   const dt = lastAt ? Math.max(0.25, (now - lastAt) / 1000) : 0;
   const first = lastAt === 0;
   lastAt = now;
+  const seen = seenAt || now; seenAt = now;
   const next = new Map<string, Conn>();
   const deltas: { c: Conn; up: number; down: number }[] = [];
   let opened = 0;
@@ -90,14 +93,14 @@ export function ingest(s: ConnectionsSnapshot, now = Date.now()) {
   for (const [id, c] of live) if (!next.has(id)) gone.push({ ...c, upSpeed: 0, downSpeed: 0, closedAt: now });
   live = next;
   if (gone.length) closed = [...gone.reverse(), ...closed].slice(0, useSettings.getState().closedLimit);
-  if (deltas.length) recordDeltas(deltas, now);
+  if (deltas.length) recordDeltas(deltas, now, seen);
   const totals = { uploadTotal: s.uploadTotal, downloadTotal: s.downloadTotal, loaded: true };
   if (useConnections.getState().paused) useConnections.setState((x) => ({ ...totals, behind: x.behind + gone.length + opened, behindOpened: x.behindOpened + opened }));
   else useConnections.setState({ ...totals, active: [...next.values()], closed, at: now });
 }
 export function setPaused(paused: boolean) { useConnections.setState(paused ? { paused, behind: 0, behindOpened: 0 } : { paused, behind: 0, behindOpened: 0, active: [...live.values()], closed, at: lastAt || Date.now() }); }
 export function clearClosed() { closed = []; useConnections.setState({ closed: [] }); }
-export const resetConnectionsForTest = () => { live = new Map(); closed = []; lastAt = 0; resetDeviceStats(); useConnections.setState(empty); };
+export const resetConnectionsForTest = () => { live = new Map(); closed = []; lastAt = seenAt = 0; resetDeviceStats(); useConnections.setState(empty); };
 
 /** Close exactly these connections, a few at a time. Never uses the close-all call. Already closed ones count as done. */
 export async function closeConnections(ids: readonly string[]): Promise<{ done: number; failed: number; error: string }> {

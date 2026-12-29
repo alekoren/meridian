@@ -38,7 +38,7 @@ export function trackConn(c: Conn, up: number, down: number, isNew: boolean, now
   const key = `${c.site}\n${c.exit}`;
   let p = s.pairs.get(key);
   if (!p) { if (s.pairs.size >= MAX_PAIRS) trim(s); s.pairs.set(key, (p = { site: c.site, exit: c.exit, up: 0, down: 0, count: 0, last: now, rule: '' })); }
-  p.up += up; p.down += down; p.count += n; p.last = now; if (n) p.rule = c.rulePayload ? `${c.rule},${c.rulePayload}` : c.rule;
+  p.up += up; p.down += down; p.count += n; p.last = now; if (n || !p.rule) p.rule = c.rulePayload ? `${c.rule},${c.rulePayload}` : c.rule;
 }
 export function endTick() {
   const i = ticks % DEVICE_POINTS;

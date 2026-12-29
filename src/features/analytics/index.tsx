@@ -13,7 +13,8 @@ import { Button, Card, Empty, IconButton, Menu, PageHeader, SearchField, Segment
 import { Meter } from '@/ui/charts';
 import { confirm, toast } from '@/ui/toast';
 import { VirtualList } from '@/ui/VirtualList';
-import { type Bucket, buildTimeline, comparePeriods, type Dim, mergeToday, rangeStart, type RangeDays, rankBy, type RankRow, toCsv, watched } from './data';
+import { type Bucket, buildTimeline, comparePeriods, deviceMatch, type Dim, mergeToday, rangeStart, type RangeDays, rankBy, type RankRow, toCsv, watched } from './data';
+import { ROUTER } from '@/features/devices/model';
 import type { FlowItem } from './flow';
 import { FlowDiagram, type MidKind } from './FlowDiagram';
 import { HistoryBars } from './HistoryBars';
@@ -53,7 +54,7 @@ const DIMS: MainDim[] = ['device', 'site', 'node', 'rule'];
 const locale = (l: string) => (l === 'ru' ? 'ru-RU' : 'en-GB');
 
 export default function Analytics() {
-  const t = useM(m); const nav = useM(navMsgs); const names = useNames(); const lang = useSettings((s) => s.lang); const recording = useSettings((s) => s.recordHistory); const keepDays = useSettings((s) => s.historyDays); const core = useSession((s) => s.activeId);
+  const t = useM(m); const nav = useM(navMsgs); const names = useNames(); const lang = useSettings((s) => s.lang); const recording = useSettings((s) => s.recordHistory); const keepDays = useSettings((s) => s.historyDays); const core = useSession((s) => s.activeId); const given = useSettings((s) => s.deviceNames);
   const [dp, setDp] = useParam('days'); const [dev, setDev] = useParam('device'); const days: RangeDays = dp === '7' ? 7 : dp === '30' ? 30 : 1;
   const [res, setRes] = useState<{ key: string; now: number; data: HistoryData } | null>(null); const [error, setError] = useState(false); const seq = useRef(0); const kept = useRef(res); kept.current = res; const key = `${core}|${days}`;
   const load = useCallback((full?: boolean) => {
@@ -63,7 +64,7 @@ export default function Analytics() {
   }, [days, core]);
   useEffect(() => load(), [load]); usePolling(() => load(), 60_000);
   const data = res?.key === key ? res : null;
-  const match = useMemo(() => (dev ? (ip: string) => ip === dev || names.device(ip) === dev : undefined), [dev, names]);
+  const match = useMemo(() => (dev ? deviceMatch(dev, given, names.device('')) : undefined), [dev, given, names]);
   const rows = useMemo(() => (data ? (match ? data.data.days.filter((r) => match(r.device)) : data.data.days) : []), [data, match]);
 
   const exportRows = () => { const sep = lang === 'ru' ? ';' : ','; downloadFile(`meridian-traffic-${dayKey(Date.now())}.csv`, toCsv([[t.hDay, t.hDevice, t.hIp, t.hSite, t.hGroup, t.hRule, t.hNode, t.hDown, t.hUp], ...[...rows].sort((a, b) => a.day.localeCompare(b.day)).map((r) => [r.day, names.device(r.device), r.device, r.site === OTHER_SITE ? t.site + ' *' : r.site, r.group, r.rule, r.node, r.down, r.up])], sep), 'text/csv;charset=utf-8'); };
@@ -76,7 +77,7 @@ export default function Analytics() {
         <Segmented label={t.range} value={String(days) as '1' | '7' | '30'} onChange={(v) => setDp(v === '1' ? '' : v)} options={[{ value: '1', label: t.today }, { value: '7', label: t.d7 }, { value: '30', label: t.d30 }]} />
         <Menu label={t.menu} trigger={(p) => <IconButton icon={MoreHorizontal} label={t.menu} {...p} />} items={[{ label: t.csv, icon: Download, onSelect: exportRows, disabled: !rows.length }, { label: t.csvHours, icon: Download, onSelect: exportHours, disabled: !has }, null, { label: t.clear, icon: Trash2, onSelect: () => void clear(), danger: true }]} />
       </>} />
-      {dev && <div className="ana-filter"><span className="wrap-any">{t.only} <b>{names.device(dev)}</b></span><IconButton icon={X} label={t.unfilter} onClick={() => setDev('')} /></div>}
+      {dev && <div className="ana-filter"><span className="wrap-any">{t.only} <b>{names.device(dev === ROUTER ? '' : dev)}</b></span><IconButton icon={X} label={t.unfilter} onClick={() => setDev('')} /></div>}
       {!recording && <div className="ana-note"><span className="grow">{t.off}</span><Button onClick={() => useSettings.getState().set({ recordHistory: true })}>{t.turnOn}</Button></div>}
       {data && !data.data.available && <div className="ana-note">{t.noStorage}</div>}
       {keepDays < days && <div className="ana-note">{t.keep(keepDays)}</div>}
@@ -142,8 +143,8 @@ function Breakdown({ rows, dev, onDevice }: { rows: DayRow[]; dev: string; onDev
       {!q && found.length > 10 && <Button variant="ghost" block onClick={() => setAll(!all)}>{all ? t.fewer : t.all(found.length)}</Button>}
       <p className="ana-foot muted">{t.short}</p>
       <Sheet open={!!open} onClose={() => setOpen(null)} title={open ? label(open.dim, open.key) : ''} subtitle={open ? t[open.dim] : ''} footer={open && !(open.dim === 'site' && open.key === OTHER_SITE) && open.key && <div className="row">
-        {open.dim === 'device' && !dev && <Button onClick={() => { onDevice(open.key); setOpen(null); }}>{t.onlyThis}</Button>}
-        <Button variant="primary" onClick={() => navigate('connections', open.dim === 'device' ? { device: open.key } : open.dim === 'site' ? { host: open.key } : open.dim === 'node' ? { via: open.key } : { rule: open.key })}>{t.conns}</Button></div>}>
+        {open.dim === 'device' && !dev && <Button onClick={() => { onDevice(names.deviceValue(open.key)); setOpen(null); }}>{t.onlyThis}</Button>}
+        <Button variant="primary" onClick={() => navigate('connections', open.dim === 'device' ? { device: names.deviceValue(open.key) } : open.dim === 'site' ? { host: open.key } : open.dim === 'node' ? { via: open.key } : { rule: open.key })}>{t.conns}</Button></div>}>
         {open && <Detail rows={rows} sel={open} keyOf={keyOf} label={label} />}
       </Sheet>
     </Card>
@@ -167,7 +168,7 @@ function FlowCard({ rows, match, loading }: { rows: DayRow[]; match?: (ip: strin
   return (
     <Card title={t.flow} actions={<Segmented label={t.source} value={src} onChange={setSrc} options={[{ value: 'live', label: t.live }, { value: 'range', label: t.forRange }]} />}>
       <div className="ana-tools"><Segmented label={t.middle} value={mid} onChange={setMid} options={[{ value: 'group', label: t.groups }, { value: 'rule', label: t.rules }]} />{src === 'live' && <span className="muted">{t.liveNote}</span>}</div>
-      {items.some((i) => i.v > 0) ? <FlowDiagram items={items} mid={mid} name={name} /> : loading && src === 'range' ? <Skeleton h={260} /> : <p className="muted ana-noflow">{src === 'live' ? t.noFlow : t.emptyTitle}</p>}
+      {items.some((i) => i.v > 0) ? <FlowDiagram items={items} mid={mid} name={name} deviceValue={names.deviceValue} /> : loading && src === 'range' ? <Skeleton h={260} /> : <p className="muted ana-noflow">{src === 'live' ? t.noFlow : t.emptyTitle}</p>}
     </Card>
   );
 }

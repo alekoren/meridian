@@ -147,11 +147,14 @@ function mergeGroup(old: Proxy | undefined, g: ProxyGroup, stale: boolean): Prox
 
 let loading: Promise<void> | null = null;
 let loadingEpoch = -1;
+/** Nodes tested while a list is on its way: that list may be older than the result. */
+const fresh = new Set<string>();
 /** Bumped when another core is chosen. Unlike `epoch` it stays the same when the link to this core comes back. */
 let owner = 0;
 /** Full reload. Concurrent calls share one request, unless the link was renewed since: that answer will be dropped. */
 export function loadProxies(): Promise<void> {
   if (loading && loadingEpoch === useSession.getState().epoch) return loading;
+  fresh.clear();
   const mine: Promise<void> = (async () => {
     const epoch = useSession.getState().epoch; const seq = switchSeq;
     try {
@@ -159,6 +162,7 @@ export function loadProxies(): Promise<void> {
       if (epoch !== useSession.getState().epoch) return;
       const next = buildState(a?.proxies ?? {}, Object.values(b?.providers ?? {}));
       for (const name of next.groups) next.map[name] = next.nodes[name] = mergeGroup(get().nodes[name], next.nodes[name] as ProxyGroup, seq !== switchSeq || name in get().pending);
+      for (const key of fresh) { const was = get().nodes[key]; const now = next.nodes[key]; if (!was || !now || isGroup(now)) continue; next.nodes[key] = was; if (next.map[now.name] === now) next.map[now.name] = was; }
       set({ loaded: true, error: null, ...next });
     } catch (e) { if (!(e instanceof ApiError && e.kind === 'aborted') && epoch === useSession.getState().epoch) set({ error: text(e) }); }
   })().finally(() => { if (loading === mine) loading = null; });
@@ -235,6 +239,7 @@ function flush() {
     const add = (h: DelayHistory[] | null | undefined) => [...(h ?? []), { time, delay }].slice(-10);
     const q = { ...p, alive: delay > 0 || (url !== useSettings.getState().testUrl && p.alive), history: add(p.history), extra: { ...p.extra, [url]: { alive: delay > 0, history: add(p.extra?.[url]?.history) } } } as Proxy;
     nodes[key] = q; if (map[p.name] === p) map[p.name] = q;
+    fresh.add(key);
   }
   const had = results.length > 0; results.length = 0;
   const idle = !running && !queue.length;
@@ -284,14 +289,17 @@ export async function testNodes(names: readonly string[], url = useSettings.getS
   pump();
   await Promise.all(waits);
 }
+/** The core answers 200 with a delay even when the status was not the expected one, and counts the node as failed: only its own list tells. */
+const afterTest = (expected?: string) => (expected && expected !== '*' ? reload() : refreshGroups());
 /** Members of the group, on the group's own URL, one by one: unlike the core's group test this never clears a pin. */
 export async function testGroup(name: string) {
   const g = get().nodes[name]; if (!isGroup(g)) return;
-  await testNodes(memberKeys(g, get().index), testUrlOf(g), 'expectedStatus' in g ? g.expectedStatus : undefined);
-  await refreshGroups();
+  const expected = 'expectedStatus' in g ? g.expectedStatus : undefined;
+  await testNodes(memberKeys(g, get().index), testUrlOf(g), expected);
+  await afterTest(expected);
 }
 export const testAll = () => testNodes(Object.entries(get().nodes).filter(([, p]) => !isGroup(p)).map(([k]) => k)).then(refreshGroups);
-export async function testProvider(name: string) { const p = get().providers.find((x) => x.name === name); if (p) { await testNodes(p.proxies.map((n) => nodeKey(name, n.name)), p.testUrl || undefined, p.expectedStatus); await refreshGroups(); } }
+export async function testProvider(name: string) { const p = get().providers.find((x) => x.name === name); if (p) { await testNodes(p.proxies.map((n) => nodeKey(name, n.name)), p.testUrl || undefined, p.expectedStatus); await afterTest(p.expectedStatus); } }
 
 /* ---- switching ---- */
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));

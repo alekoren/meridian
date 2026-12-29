@@ -17,9 +17,9 @@ const m = defineMessages({
 });
 const TOP_N = 6; const COLORS = ['--c3', '--c5', '--c4', '--c6', '--c7', '--c8'];
 export type MidKind = 'group' | 'rule';
-interface Props { items: FlowItem[]; mid: MidKind; name: (layer: Layer, key: string) => string }
+interface Props { items: FlowItem[]; mid: MidKind; name: (layer: Layer, key: string) => string; deviceValue: (name: string) => string }
 
-export function FlowDiagram({ items, mid, name }: Props) {
+export function FlowDiagram({ items, mid, name, deviceValue }: Props) {
   const t = useM(m); const box = useRef<HTMLDivElement>(null); const [w, setW] = useState(0); const [sel, setSel] = useState<Selection>({}); const [hover, setHover] = useState<Selection | null>(null);
   useLayoutEffect(() => { const el = box.current!; const f = () => setW(el.clientWidth); f(); const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, []);
   const flow = useMemo(() => buildFlow(items, TOP_N), [items]);
@@ -33,7 +33,7 @@ export function FlowDiagram({ items, mid, name }: Props) {
   const act = (n: FlowNode) => setSel(toggle(flow, cur, n));
   const picked = ([0, 1, 2] as Layer[]).map((l) => flow.layers[l].find((n) => n.id === cur[l])).filter((n): n is FlowNode => !!n);
   const total = isEmpty(cur) ? flow.total : selected(flow, cur).total; const [d, g, x] = ([0, 1, 2] as Layer[]).map((l) => picked.find((n) => n.layer === l && !n.other));
-  const params = { device: d?.key ? name(0, d.key) : undefined, via: x?.key || (mid === 'group' ? g?.key : undefined) || undefined, rule: (mid === 'rule' && g?.key) || undefined };
+  const params = { device: d?.key ? deviceValue(d.key) : undefined, via: x?.key || (mid === 'group' ? g?.key : undefined) || undefined, rule: (mid === 'rule' && g?.key) || undefined };
   const wide = w >= 620; const view = { flow, hot, label, color, act, cur, titles: [t.devices, mid === 'group' ? t.groups : t.rules, t.exits] };
   return (
     <div ref={box} className="ana-flow" role="group" aria-label={t.label} onKeyDown={(e) => { if (e.key === 'Escape' && !isEmpty(sel)) { e.stopPropagation(); setSel({}); } }}>
