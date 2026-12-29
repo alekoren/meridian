@@ -7,7 +7,13 @@ export function splitAddr(s: string): [host: string, port: string] {
   const i = s.lastIndexOf(':'); return i > 0 && s.indexOf(':') === i && /^\d+$/.test(s.slice(i + 1)) ? [s.slice(0, i), s.slice(i + 1)] : [s, ''];
 }
 const srcIp = (s: string) => splitAddr(s.replace(/\(.*\)$/, ''))[0].replace(/^::ffff:(?=\d+\.)/i, '');
-function via(s: string): [string, string] { const i = s.indexOf('['); return i > 0 && s.endsWith(']') ? [s.slice(0, i), s.slice(i + 1, -1)] : [s, s]; }
+const balanced = (s: string) => { let n = 0; for (const c of s) { if (c === '[') n++; else if (c === ']' && --n < 0) return false; } return !n; };
+/** "Group[Node]". Both names may have brackets of their own: "[EU] Video[Node [x1]]". */
+function via(s: string): [string, string] {
+  const first = s.indexOf('[', 1); if (first < 0 || !s.endsWith(']')) return [s, s];
+  for (let i = first; i > 0; i = s.indexOf('[', i + 1)) if (balanced(s.slice(0, i)) && balanced(s.slice(i + 1, -1))) return [s.slice(0, i), s.slice(i + 1, -1)];
+  return s[0] === '[' ? [s, s] : [s.slice(0, first), s.slice(first + 1, -1)];
+}
 const DIAL = /^\[(TCP|UDP)\] dial (.+?)(?: \(match ([A-Za-z]+)\/(.*?)\))? (\S+) --> (\S+) error: (.*)$/s;
 const FLOW = /^\[(TCP|UDP)\] (\S+(?: [^)]*\))?) --> (\S+) (?:match ([A-Za-z]+)(?:\((.*)\))? |doesn't match any rule )?using (.+)$/s;
 export function parseFlow(text: string): Flow | null {

@@ -55,9 +55,11 @@ export class Recorder {
     if (gap > STALL) this.stall = { from, until: now + 3000 };
     this.emit({ from, to: now, rows: [], secs: gap > 0 && gap <= MAX_GAP ? gap / 1000 : 0 });
   }
-  add(rows: Delta[], now: number) {
+  /** `seen`: time of the previous snapshot. /traffic may come back long before /connections, so its ticks do not prove that these bytes are recent. */
+  add(rows: Delta[], now: number, seen = now) {
     const since = Math.max(0, now - (this.last || now)); const stalled = this.stall && now <= this.stall.until;
-    const from = stalled ? this.stall!.from : since > STALL ? this.last : now - Math.min(1000, Math.max(0, now - this.lastRows));
+    let from = stalled ? this.stall!.from : since > STALL ? this.last : now - Math.min(1000, Math.max(0, now - this.lastRows));
+    if (now - seen > STALL) from = Math.min(from, seen);
     this.stall = null; this.last = this.lastRows = now;
     if (now - from > MAX_GAP) return;
     this.emit({ from, to: now, rows, secs: since / 1000 });
@@ -259,7 +261,7 @@ const recorder = new Recorder(TAB, () => readJson<Lease | null>(leaseKey(), null
 });
 const enabled = () => useSettings.getState().recordHistory && !!active();
 /** Called by the connections store with the bytes added since its previous snapshot. */
-export function recordDeltas(list: Delta[], now: number) { if (enabled()) recorder.add(list, now); }
+export function recordDeltas(list: Delta[], now: number, seen?: number) { if (enabled()) recorder.add(list, now, seen); }
 onTraffic(() => { if (enabled()) recorder.tick(Date.now()); });
 registerStore({ reset: () => recorder.release(Date.now()), online: () => {} });
 useSettings.subscribe((s, p) => { if (p.recordHistory && !s.recordHistory) { recorder.release(Date.now()); void flushHistory(); } });

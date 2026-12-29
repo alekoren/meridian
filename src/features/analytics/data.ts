@@ -1,9 +1,14 @@
+import { addressesOf, ROUTER } from '@/features/devices/model';
 import { dayKey, type HistoryData, dayStart, hourStart, OTHER_SITE, type CoverRow, type DayRow, type HourRow } from '@/stores/history';
 
 export type RangeDays = 1 | 7 | 30;
 export type Dim = 'device' | 'site' | 'node' | 'group' | 'rule';
 export interface Bucket { t: number; end: number; up: number; down: number; /** share of the elapsed part of the bucket that was watched, 0..1 */ cover: number; state: 'data' | 'gap' | 'future' }
 
+type Names = Readonly<Record<string, string>>;
+/** `device=` from a link: an address, a name with all its addresses, or `core`. The shown name of the router works too: older links carry it. */
+export function deviceMatch(value: string, names: Names, router: string): (ip: string) => boolean { const set = addressesOf(value, names); if (deviceValue(value, names, router) === ROUTER) set.add(''); return (ip) => set.has(ip); }
+export const deviceValue = (name: string, names: Names, router: string) => (name === router && !Object.values(names).includes(name) ? ROUTER : name);
 export const rangeStart = (days: number, now: number) => dayStart(now, 1 - days);
 /** Buckets of the range in local time. A bucket nobody watched is a gap, not zero traffic. */
 export function buildTimeline(o: { days: number; unit: 'hour' | 'day'; now: number; hours: HourRow[]; cover: CoverRow[]; device?: (ip: string) => boolean }): Bucket[] {

@@ -25,6 +25,8 @@ const write = (changes: Changes) => { usePending.setState({ changes }); writeJso
 export const loadPending = () => usePending.setState({ changes: readJson<Changes>(slot(), {}) });
 // The list belongs to one core: a change made from any screen must be added to that core's list.
 useSession.subscribe((s, p) => { if (s.activeId !== p.activeId) loadPending(); });
+// Another tab changed something on the same core: writing our older list over it would lose that change.
+if (typeof addEventListener === 'function') addEventListener('storage', (e) => { if (e.key === `meridian:${slot()}`) loadPending(); });
 /** A value that is back to the original means the core restarted or re-read its file: nothing to save any more. */
 export function reconcile(changes: Changes, cfg: Configs): Changes { return Object.fromEntries(Object.entries(changes).filter(([path, c]) => !equal(readPath(cfg, path), c.from)).map(([path, c]) => [path, { from: c.from, to: readPath(cfg, path) }])); }
 export function reconcilePending(cfg: Configs) { const now = usePending.getState().changes; const next = reconcile(now, cfg); if (JSON.stringify(now) !== JSON.stringify(next)) write(next); }
