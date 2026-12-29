@@ -282,38 +282,36 @@ async function runJob(j: Job) {
   if (!running && !queue.length) flush(); else flushTimer ??= setTimeout(flush, 200);
 }
 /** Test nodes (keys or plain names) against one URL. Groups in the list are tested through their current node. Never touches pins. */
-export async function testNodes(names: readonly string[], url = useSettings.getState().testUrl, expected?: string) {
-  const s = get(); const waits: Promise<void>[] = []; let added = 0;
+export async function testNodes(names: readonly string[], url = useSettings.getState().testUrl, expected?: string): Promise<string | undefined> {
+  const s = get(); const waits: Promise<void>[] = []; let added = 0; const any = (x?: string) => (x === '*' ? undefined : x || undefined); let strict = any(expected);
   if (!running && !queue.length) { finished = 0; }
   for (const n of new Set(names)) {
     const key = s.nodes[n] ? n : s.index[n]?.[0]; if (!key || !canTest(key)) continue;
+    const from = s.providers.find((p) => p.name === splitKey(key).provider); const x = any(expected) ?? (from?.testUrl === url ? any(from.expectedStatus) : undefined); strict ??= x;
     const id = url + SEP + key; if (jobIds.has(id)) continue;
     jobIds.add(id); open.set(key, (open.get(key) ?? 0) + 1); added++;
-    waits.push(new Promise((done) => queue.push({ key, url, expected: expected && expected !== '*' ? expected : undefined, done })));
+    waits.push(new Promise((done) => queue.push({ key, url, expected: x, done })));
   }
-  if (!added) return;
+  if (!added) return strict;
   set({ testing: new Set(open.keys()), progress: { done: finished, total: (s.progress?.total ?? 0) + added } });
   pump();
-  await Promise.all(waits);
+  await Promise.all(waits); return strict;
 }
 /** The core answers 200 with a delay even when the status was not the expected one, and counts the node as failed: only its own list tells. */
 const afterTest = (expected?: string) => { flush(); return expected && expected !== '*' ? reload() : refreshGroups(); };
 /** One node the way its group or subscription tests it. Without the expected status the core would count any answer as a success. */
-export async function testNode(key: string, url: string, expected?: string) { await testNodes([key], url, expected); await afterTest(expected); }
+export async function testNode(key: string, url: string, expected?: string) { await afterTest(await testNodes([key], url, expected)); }
 /** Members of the group, on the group's own URL, one by one: unlike the core's group test this never clears a pin. */
 export async function testGroup(name: string) {
   const g = get().nodes[name]; if (!isGroup(g)) return;
-  const expected = expectedOf(g);
-  await testNodes(memberKeys(g, get().index), testUrlOf(g), expected);
-  await afterTest(expected);
+  await afterTest(await testNodes(memberKeys(g, get().index), testUrlOf(g), expectedOf(g)));
 }
 export async function testAll() {
   const { nodes, index } = get(); const url = useSettings.getState().testUrl; const own = new Map<string, string>(); const lists = new Map<string, string[]>();
   // A group with this very URL judges its members by its own expected status: this test must not say otherwise.
   for (const p of Object.values(nodes)) { const x = expectedOf(p); if (isGroup(p) && x && x !== '*' && testUrlOf(p) === url) for (const k of memberKeys(p, index)) if (!own.has(k)) own.set(k, x); }
   for (const [k, p] of Object.entries(nodes)) if (!isGroup(p)) { const x = own.get(k) ?? '*'; const l = lists.get(x); if (l) l.push(k); else lists.set(x, [k]); }
-  await Promise.all([...lists].map(([x, keys]) => testNodes(keys, url, x)));
-  await afterTest([...lists.keys()].find((x) => x !== '*'));
+  await afterTest((await Promise.all([...lists].map(([x, keys]) => testNodes(keys, url, x)))).find(Boolean));
 }
 export async function testProvider(name: string) { const p = get().providers.find((x) => x.name === name); if (p) { await testNodes(p.proxies.map((n) => nodeKey(name, n.name)), p.testUrl || undefined, p.expectedStatus); await afterTest(p.expectedStatus); } }
 

@@ -221,6 +221,13 @@ describe('expected status', () => {
     expect(sent.sort()).toEqual(['bad 204', 'free -', 'good 204']); expect(readingOf(S().nodes.bad, V).ms).toBe(0); expect(readingOf(S().nodes.good, V).ms).toBe(30);
     const other = strict(); useSettings.setState({ testUrl: U }); await testAll(); expect(other.sort()).toEqual(['bad -', 'free -', 'good -']);
   });
+  it('a node of a subscription is judged like in the check of the subscription at the same address', async () => {
+    const key = nodeKey('P', 'bad'); let hist = at(0); const sent: string[] = []; const list = () => [prov('P', [], { testUrl: V, expectedStatus: '204', proxies: [node('bad', { extra: { [V]: { alive: false, history: hist } } })] })];
+    const g = group('G', ['bad'], { type: 'URLTest', fixed: '', testUrl: V, expectedStatus: '*' }); load([g], list()); useSettings.setState({ testUrl: V });
+    reply = (_m, p, o) => { if (p.includes('/healthcheck')) { const x = o!.query!.expected as string | undefined; sent.push(x ?? '-'); hist = at(x ? 0 : 30, new Date().toISOString()); return { delay: 30 }; } return p === '/proxies' ? { proxies: rec([g]) } : p === '/providers/proxies' ? { providers: { P: list()[0] } } : { proxies: [g] }; };
+    for (const run of [testAll, () => testGroup('G'), () => testNode(key, V, '*')]) { sent.length = 0; await run(); expect(sent).toEqual(['204']); expect(readingOf(S().nodes[key], V).ms).toBe(0); }
+    sent.length = 0; await testNode(key, U); expect(sent).toEqual(['-']);
+  });
   it('the verdict of the core survives a parallel test', async () => {
     strict(); const base = reply; let release = () => {}; reply = (m, p, o) => (p.includes('/free/') ? new Promise((r) => { release = () => r({ delay: 5 }); }) : base(m, p, o));
     const long = testNodes(['free'], V); await testGroup('S'); release(); await long; expect(readingOf(S().nodes.bad, V).ms).toBe(0);
@@ -249,6 +256,11 @@ describe('pin on a node that does not answer', () => {
     reply = async (m, p, o) => { const slow = m === 'PUT' && p === '/proxies/X' ? 40 : m === 'GET' ? 10 : 0; const r = base(m, p, o); await new Promise((f) => setTimeout(f, slow)); return r; };
     const a = selectNode('F', 'n2'); await new Promise((f) => setTimeout(f, 5)); await Promise.all([a, selectNode('X', 'n2')]);
     expect(closed()).toEqual([]); expect(text()).not.toContain('pinned to'); expect(S().nodes.F).toMatchObject({ now: 'n1', fixed: '' });
+  });
+  it('the check of an earlier choice does not touch the next one', async () => {
+    core(); const base = reply; let slow = true; reply = async (m, p, o) => { const r = base(m, p, o); if (m === 'GET' && slow) await new Promise((f) => setTimeout(f, 20)); return r; };
+    const a = selectNode('F', 'n2'); await new Promise((f) => setTimeout(f, 5)); slow = false; const b = reply; let put = () => {}; reply = (m, p, o) => (m === 'PUT' ? new Promise((f) => { put = () => f(b(m, p, o)); }) : b(m, p, o));
+    const c = selectNode('F', 'n3'); await a; expect(S().nodes.F).toMatchObject({ now: 'n3', fixed: 'n3' }); expect(text()).not.toContain('n2'); put(); await c; expect(S().nodes.F).toMatchObject({ now: 'n3', fixed: 'n3' });
   });
   it('closes and offers nothing when the core cannot be asked', async () => {
     for (const closeOnSwitch of [true, false]) {
