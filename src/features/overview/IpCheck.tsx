@@ -15,7 +15,7 @@ interface Result { host: Host; ip?: string; country?: string; at: number; route?
 export function IpCheck() {
   const t = useM(ovw); const device = useDeviceName(); const lang = useSettings((s) => s.lang); const [host, setHost] = useState<Host>('www.cloudflare.com'); const [busy, setBusy] = useState(false); const [res, setRes] = useState<Result | null>(null); const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const run = async () => {
-    setBusy(true); const find = () => useConnections.getState().active.filter((c) => c.metadata.host === host || c.metadata.sniffHost === host); const before = new Set(find().map((c) => c.id)); const at = Date.now();
+    setBusy(true); const find = () => useConnections.getState().active.filter((c) => c.metadata.host === host || c.metadata.sniffHost === host); const before = new Map(find().map((c) => [c.id, c.upload + c.download])); const at = Date.now();
     let r: Result = { host, at };
     try {
       const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 10_000); const text = await fetch(SITES[host].url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal }).then((x) => x.text()).finally(() => clearTimeout(timer)); const v = SITES[host].read(text);
@@ -23,7 +23,10 @@ export function IpCheck() {
     } catch { /* shown as "did not answer" */ }
     if (!alive.current) return; setRes(r); setBusy(false); if (!r.ip) return;
     // The core reports connections once a second.
-    for (let i = 0; i < 5; i++) { await new Promise((ok) => setTimeout(ok, 700)); if (!alive.current) return; const c = find().find((x) => !before.has(x.id)); if (c || i === 4) { setRes((cur) => (cur?.at === at ? { ...cur, route: c ? { device: device(c.device), chain: [...c.chains].reverse().map((n) => (n === 'DIRECT' ? t.directly : n)).join(' → ') } : null } : cur)); return; } }
+    for (let i = 0; i < 5; i++) { await new Promise((ok) => setTimeout(ok, 700)); if (!alive.current) return; const list = find();
+      // The browser may reuse a connection: then no new one appears, but the old one grows. A new one is the better proof, so it gets one more snapshot to show up.
+      const c = list.find((x) => !before.has(x.id)) ?? (i ? list.find((x) => x.upload + x.download > before.get(x.id)!) : undefined);
+      if (c || i === 4) { setRes((cur) => (cur?.at === at ? { ...cur, route: c ? { device: device(c.device), chain: [...c.chains].reverse().map((n) => (n === 'DIRECT' ? t.directly : n)).join(' → ') } : null } : cur)); return; } }
   };
   return (
     <Card title={t.ip}>

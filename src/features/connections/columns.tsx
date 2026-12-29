@@ -20,6 +20,9 @@ export const DEFAULT_COLS: Col[] = ['target', 'device', 'exit', 'rule', 'net', '
 export const TABLET_COLS: Col[] = ['target', 'device', 'exit', 'downSpeed', 'download', 'age'];
 /** A narrower screen shares the width differently. */
 export const TABLET_W: Record<string, number> = { target: 250, device: 158, exit: 214, downSpeed: 142, download: 134, age: 120 };
+/** Below 900 px one column fewer, so that most site names fit. */
+export const SMALL_COLS: Col[] = ['target', 'device', 'exit', 'downSpeed', 'age'];
+export const SMALL_W: Record<string, number> = { target: 330, device: 150, exit: 240, downSpeed: 158, age: 114 };
 export const cleanCols = (v: unknown, fallback: Col[]): Col[] => { const a = Array.isArray(v) ? [...new Set(v.filter((x): x is Col => typeof x === 'string' && x in COLS && x !== 'closedAt'))] : []; return a.length ? a : fallback; };
 /** Closed rows have no speed: one column with the closing time takes that place. */
 export const colsFor = (cols: Col[], closed: boolean): Col[] => { if (!closed) return cols; const out = cols.filter((c) => c !== 'downSpeed' && c !== 'upSpeed'); return [...out, 'closedAt']; };

@@ -20,10 +20,10 @@ export function useMedia(q: string) {
 /** For scripted scrolling: CSS cannot switch it off. */
 export const glide = (): ScrollBehavior => (document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 export const usePhone = () => useMedia('(max-width: 699px)');
-/** ip -> user-given name or the ip itself. Use everywhere a source address is shown. */
+/** ip -> user-given name or the ip itself, '' -> the router, told apart from a device that has the same name. Use everywhere a source address is shown. */
 export function useDeviceName() {
   const names = useSettings((s) => s.deviceNames); const ru = useSettings((s) => s.lang) === 'ru';
-  return useMemo(() => (ip: string) => { const k = cleanIp(ip); const n = names[k]; return k ? (typeof n === 'string' ? n : k) : ru ? 'Роутер' : 'Router'; }, [names, ru]);
+  return useMemo(() => (ip: string) => { const k = cleanIp(ip); const n = names[k]; if (k) return typeof n === 'string' ? n : k; const own = ru ? 'Роутер' : 'Router'; return Object.values(names).includes(own) ? `${own} (${ru ? 'ядро' : 'core'})` : own; }, [names, ru]);
 }
 /** Text -> matcher. Space = AND, leading "-" excludes, /re/ = regex. An invalid regex sets `invalid` instead of silently matching all. */
 export function compileFilter(q: string): { test: (s: string) => boolean; invalid: boolean } {
