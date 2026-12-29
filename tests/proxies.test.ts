@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setTransport, type RequestOptions, type Transport } from '@/api/client';
 import type { Proxy, ProxyGroup, ProxyProvider } from '@/api/types';
 import { sectionsOf, sortKeys, statsOf, subscriptionView, toRows } from '@/features/proxies/logic';
-import { buildState, cancelTests, chainKeys, connectionsOffMember, delayOf, leafKey, memberKeys, memberReading, nodeKey, readingOf, resolveMembers, selectNode, testGroup, testNodes, unfixGroup, updateAllProviders, useProxies } from '@/stores/proxies';
+import { buildState, cancelTests, chainKeys, connectionsOffMember, delayOf, leafKey, memberKeys, memberReading, nodeKey, readingOf, refreshGroups, resolveMembers, selectNode, testGroup, testNodes, unfixGroup, updateAllProviders, useProxies } from '@/stores/proxies';
+import { useConnections } from '@/stores/connections';
 import { useSettings } from '@/stores/settings';
 import { useToasts } from '@/ui/toast';
 import { ApiError } from '@/api/client';
@@ -26,6 +27,8 @@ function load(a: Proxy[], b: ProxyProvider[] = []) {
 }
 beforeEach(() => { calls = []; setTransport(new Fake()); useSettings.setState({ testUrl: U, testConcurrency: 4, closeOnSwitch: false, favorites: [] }); useToasts.setState({ items: [] }); });
 const S = () => useProxies.getState();
+/** The connection list is running, so old connections are counted at once. */
+const live = () => useConnections.setState({ loaded: true, paused: false, stream: 'open', active: [] });
 
 describe('identity of nodes', () => {
   it('keeps same-named nodes of different providers apart', () => {
@@ -150,5 +153,43 @@ describe('list logic', () => {
   it('splits into sections and rows', () => {
     load([group('G', []), node('DIRECT')], [prov('A', ['x', 'y', 'z'])]); const sec = sectionsOf(S(), ['G', 'DIRECT', nodeKey('A', 'x'), nodeKey('A', 'y'), nodeKey('A', 'z')]);
     expect(sec.map((x) => x.id)).toEqual(['groups', 'config', 'p:A']); expect(toRows(sec, 2, new Set(['groups'])).map((r) => r.kind)).toEqual(['head', 'head', 'cells', 'head', 'cells', 'cells']);
+  });
+});
+
+describe('choice and automatic mode in quick succession', () => {
+  /** A core that answers slowly to PUT and quickly to DELETE. */
+  function core(failDelete = false, failPut = false) {
+    load([group('A', ['n1', 'n2'], { type: 'URLTest', fixed: '', now: 'n1' }), node('n1'), node('n2')]);
+    live(); const st = { now: 'n1', fixed: '' }; const plain = reply;
+    reply = async (m, p, o) => {
+      if (m === 'PUT') { await new Promise((r) => setTimeout(r, 30)); if (failPut) throw new ApiError('http', 'put refused', 500); st.now = st.fixed = (o!.body as { name: string }).name; return undefined; }
+      if (m === 'DELETE') { await new Promise((r) => setTimeout(r, 5)); if (failDelete) throw new ApiError('http', 'delete refused', 500); st.fixed = ''; st.now = 'n1'; return undefined; }
+      if (p === '/group') return { proxies: [group('A', ['n1', 'n2'], { type: 'URLTest', ...st })] };
+      return plain(m, p, o);
+    };
+    return st;
+  }
+  const A = () => { const g = S().nodes.A as unknown as { now: string; fixed: string }; return { now: g.now, fixed: g.fixed }; };
+  it('ends in automatic mode when that was the last tap', async () => {
+    const st = core(); const a = selectNode('A', 'n2'); await new Promise((r) => setTimeout(r, 5)); await Promise.all([a, unfixGroup('A')]);
+    expect(st).toEqual({ now: 'n1', fixed: '' }); expect(A()).toEqual(st); expect(S().pending).toEqual({});
+  });
+  it('shows what the core really has when both requests fail', async () => {
+    const st = core(true, true); await Promise.all([selectNode('A', 'n2'), new Promise((r) => setTimeout(r, 5)).then(() => unfixGroup('A'))]);
+    expect(A()).toEqual(st); expect(S().pending).toEqual({});
+  });
+  it('ends on the node when it was tapped after automatic mode', async () => {
+    const st = core(); await selectNode('A', 'n2'); await Promise.all([unfixGroup('A'), selectNode('A', 'n1')]);
+    expect(st).toEqual({ now: 'n1', fixed: 'n1' }); expect(A()).toEqual(st);
+  });
+});
+
+describe('names that every object has', () => {
+  it('a group called constructor follows the core and is not waiting for anything', async () => {
+    live(); load([group('constructor', ['a', 'b']), node('a'), node('b')]);
+    expect(S().pending.constructor).toBeUndefined(); expect(S().providerErrors.toString).toBeUndefined();
+    reply = (_m, p) => (p === '/group' ? { proxies: [group('constructor', ['a', 'b'], { now: 'b' })] } : undefined);
+    await refreshGroups(); expect((S().nodes['constructor'] as unknown as { now: string }).now).toBe('b');
+    await selectNode('constructor', 'a'); expect(S().pending.constructor).toBeUndefined();
   });
 });

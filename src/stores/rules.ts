@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api, ApiError } from '@/api/client';
 import type { Rule, RuleProvider } from '@/api/types';
+import { dict } from '@/lib/id';
 import { registerStore, useSession } from './session';
 
 export interface RuleRow extends Rule { index: number }
@@ -12,7 +13,7 @@ interface State {
   /** "update all" in progress */
   updating: { done: number; total: number } | null;
 }
-const empty: State = { loaded: false, error: null, rules: [], providers: [], providersError: null, busyProviders: new Set(), busyRules: new Set(), updateErrors: {}, updating: null };
+const empty: State = { loaded: false, error: null, rules: [], providers: [], providersError: null, busyProviders: new Set(), busyRules: new Set(), updateErrors: dict(), updating: null };
 export const useRules = create<State>()(() => empty);
 const set = useRules.setState;
 const get = useRules.getState;
@@ -62,9 +63,9 @@ export async function setRulesDisabled(rows: RuleRow[], disabled: boolean) {
 }
 async function updateOne(name: string): Promise<boolean> {
   const epoch = useSession.getState().epoch;
-  set((s) => { const updateErrors = { ...s.updateErrors }; delete updateErrors[name]; return { updateErrors, busyProviders: new Set([...s.busyProviders, name]) }; });
+  set((s) => { const updateErrors = dict(s.updateErrors); delete updateErrors[name]; return { updateErrors, busyProviders: new Set([...s.busyProviders, name]) }; });
   try { await api.updateRuleProvider(name); return true; }
-  catch (e) { if (epoch === useSession.getState().epoch && !(e instanceof ApiError && e.kind === 'aborted')) set((s) => ({ updateErrors: { ...s.updateErrors, [name]: text(e) } })); return false; }
+  catch (e) { if (epoch === useSession.getState().epoch && !(e instanceof ApiError && e.kind === 'aborted')) set((s) => ({ updateErrors: dict(s.updateErrors, { [name]: text(e) }) })); return false; }
   finally { set((s) => { const b = new Set(s.busyProviders); b.delete(name); return { busyProviders: b }; }); }
 }
 /** Resolves to false on failure; the reason is in `updateErrors`. */

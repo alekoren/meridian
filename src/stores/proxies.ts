@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { api, ApiError, streams } from '@/api/client';
 import type { Connection, DelayHistory, Proxy, ProxyGroup, ProxyProvider } from '@/api/types';
 import { defineMessages, getM, plural } from '@/i18n';
+import { dict } from '@/lib/id';
 import { confirm, toast } from '@/ui/toast';
 import { useConnections } from './connections';
 import { registerStore, useSession } from './session';
@@ -58,7 +59,7 @@ interface State {
   providerErrors: Record<string, string>;
   updateProgress: { done: number; total: number } | null;
 }
-const empty: State = { loaded: false, error: null, map: {}, nodes: {}, index: {}, groups: [], providers: [], providerOf: {}, testing: new Set(), progress: null, pending: {}, busyProviders: new Set(), providerErrors: {}, updateProgress: null };
+const empty: State = { loaded: false, error: null, map: dict(), nodes: dict(), index: dict(), groups: [], providers: [], providerOf: dict(), testing: new Set(), progress: null, pending: dict(), busyProviders: new Set(), providerErrors: dict(), updateProgress: null };
 export const useProxies = create<State>()(() => empty);
 const get = useProxies.getState;
 const set = useProxies.setState;
@@ -173,7 +174,7 @@ export async function refreshGroups() {
     const r = await api.groups();
     if (epoch !== useSession.getState().epoch || seq !== switchSeq) return;
     const { map: m0, nodes: n0, pending } = get(); let changed = false;
-    const map = { ...m0 }; const nodes = { ...n0 };
+    const map = dict(m0); const nodes = dict(n0);
     for (const g of r?.proxies ?? []) { if (!n0[g.name]) continue; const x = mergeGroup(n0[g.name], g, g.name in pending); if (x !== n0[g.name]) { map[g.name] = nodes[g.name] = x; changed = true; } }
     if (changed) set({ map, nodes });
   } catch { /* next tick */ }
@@ -229,7 +230,7 @@ let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
 function flush() {
   clearTimeout(flushTimer); flushTimer = undefined;
-  const s = get(); const nodes = { ...s.nodes }; const map = { ...s.map };
+  const s = get(); const nodes = dict(s.nodes); const map = dict(s.map);
   for (const { key, url, delay, time } of results) {
     const p = nodes[key]; if (!p) continue;
     const add = (h: DelayHistory[] | null | undefined) => [...(h ?? []), { time, delay }].slice(-10);
@@ -299,9 +300,9 @@ const fail = (e: unknown) => { if (!(e instanceof ApiError && e.kind === 'aborte
 const patchGroup = (name: string, p: { now?: string; fixed?: string }) => set((s) => {
   const g = s.nodes[name]; if (!isGroup(g)) return s;
   const next = { ...g, ...(p.now !== undefined ? { now: p.now } : {}), ...('fixed' in g && p.fixed !== undefined ? { fixed: p.fixed } : {}) } as Proxy;
-  return { nodes: { ...s.nodes, [name]: next }, map: { ...s.map, [name]: next } };
+  return { nodes: dict(s.nodes, { [name]: next }), map: dict(s.map, { [name]: next }) };
 });
-const setPending = (group: string, name?: string) => set((s) => { const p = { ...s.pending }; if (name === undefined) delete p[group]; else p[group] = name; return { pending: p }; });
+const setPending = (group: string, name?: string) => set((s) => { const p = dict(s.pending); if (name === undefined) delete p[group]; else p[group] = name; return { pending: p }; });
 /** Requests of one group run in order, so quick taps end on the last choice. */
 const lanes = new Map<string, Promise<void>>();
 const turns = new Map<string, number>();
@@ -310,28 +311,34 @@ const confirmed = new Map<string, { now: string; fixed: string }>();
 export function selectNode(group: string, name: string): Promise<void> {
   const g = get().nodes[group]; if (!isGroup(g) || g.type === 'LoadBalance') return Promise.resolve();
   if (!(group in get().pending) && nowOf(g) === name && (g.type === 'Selector' || fixedOf(g) === name)) return Promise.resolve();
+  return change(group, { now: name, fixed: name }, () => api.select(group, name), async (last) => {
+    // A pin on a node that does not answer is kept but not used: ask the core which node works before counting old connections.
+    if (g.type !== 'Selector') { await refreshGroups(); if (!last()) return; }
+    await afterSwitch(group, name, g.type === 'Selector', last); await refreshGroups();
+  });
+}
+/** Shows `to` at once, sends the request when the earlier ones of this group are done, and rolls back to what the core last confirmed. A later tap replaces a waiting one. */
+function change(group: string, to: { now: string; fixed: string }, send: () => Promise<unknown>, then: (last: () => boolean) => Promise<void>): Promise<void> {
+  const g = get().nodes[group] as ProxyGroup;
   if (!(group in get().pending)) confirmed.set(group, { now: nowOf(g), fixed: fixedOf(g) });
   const turn = (turns.get(group) ?? 0) + 1; turns.set(group, turn); switchSeq++;
-  const core = owner;
-  patchGroup(group, { now: name, fixed: name }); setPending(group, name);
+  const core = owner; const last = () => turns.get(group) === turn && core === owner;
+  patchGroup(group, to); setPending(group, to.now);
   const lane = (lanes.get(group) ?? Promise.resolve()).then(async () => {
-    const last = () => turns.get(group) === turn && core === owner;
-    if (!last()) return;
+    if (!last()) return false;
     try {
-      await api.select(group, name); if (core !== owner) return;
-      confirmed.set(group, { now: name, fixed: name }); if (!last()) return;
-      setPending(group); switchSeq++;
-      // A pin on a node that does not answer is kept but not used: ask the core which node works before counting old connections.
-      if (g.type !== 'Selector') { await refreshGroups(); if (!last()) return; }
-      await afterSwitch(group, name, g.type === 'Selector'); await refreshGroups();
-    } catch (e) { if (last()) { patchGroup(group, confirmed.get(group)!); setPending(group); switchSeq++; } fail(e); }
+      await send(); if (core !== owner) return false;
+      confirmed.set(group, to); if (!last()) return false;
+      setPending(group); switchSeq++; return true;
+    } catch (e) { if (last()) { patchGroup(group, confirmed.get(group)!); setPending(group); switchSeq++; } fail(e); return false; }
   });
-  lanes.set(group, lane); return lane;
+  // Counting and closing old connections takes seconds, the next tap does not wait for it.
+  lanes.set(group, lane.then(() => {})); return lane.then((ok) => (ok ? then(last) : undefined));
 }
-async function afterSwitch(group: string, name: string, plain: boolean) {
+async function afterSwitch(group: string, name: string, plain: boolean, last: () => boolean) {
   const t = getM(m); const used = plain ? name : nowOf(get().nodes[group] as ProxyGroup) || name;
   const title = plain ? t.switched(group, name) : used === name ? t.pinned(group, name) : t.pinnedIdle(group, name, used);
-  const old = await oldConnections(group, used).catch(() => [] as string[]);
+  const old = await oldConnections(group, used).catch(() => [] as string[]); if (!last()) return;
   if (useSettings.getState().closeOnSwitch) { const n = await closeMany(old); toast(`${title}. ${t.closed(n, old.length)}`, n < old.length ? 'bad' : 'good'); return; }
   toast(title, 'good', old.length ? { label: t.closeOld(old.length), run: () => void (async () => {
     if (!useSettings.getState().viewOnly && await confirm({ title: t.closeTitle(old.length), body: t.closeBody(group), confirmLabel: t.close, danger: true })) { const n = await closeMany(old); toast(t.closed(n, old.length), n < old.length ? 'bad' : 'good'); }
@@ -346,9 +353,9 @@ async function liveConnections(): Promise<readonly Connection[]> {
 }
 const oldConnections = async (group: string, name: string) => connectionsOffMember(await liveConnections(), group, name);
 /** URLTest / Fallback: drop the pin, let the core choose again. */
-export async function unfixGroup(group: string) {
-  const before = fixedOf(get().nodes[group]); switchSeq++; patchGroup(group, { fixed: '' });
-  try { await api.unfix(group); switchSeq++; toast(getM(m).auto(group), 'good'); await refreshGroups(); } catch (e) { switchSeq++; patchGroup(group, { fixed: before }); fail(e); }
+export function unfixGroup(group: string): Promise<void> {
+  const g = get().nodes[group]; if (!isGroup(g)) return Promise.resolve();
+  return change(group, { now: nowOf(g), fixed: '' }, () => api.unfix(group), async () => { toast(getM(m).auto(group), 'good'); await refreshGroups(); });
 }
 /** Returns how many were closed. */
 export async function closeMany(ids: string[]) {
@@ -360,10 +367,10 @@ export async function closeMany(ids: string[]) {
 /* ---- subscriptions ---- */
 export const canUpdate = (p: ProxyProvider) => p.vehicleType === 'HTTP' || p.vehicleType === 'File';
 async function pull(name: string): Promise<string | null> {
-  set((s) => { const e = { ...s.providerErrors }; delete e[name]; return { busyProviders: new Set([...s.busyProviders, name]), providerErrors: e }; });
+  set((s) => { const e = dict(s.providerErrors); delete e[name]; return { busyProviders: new Set([...s.busyProviders, name]), providerErrors: e }; });
   let error: string | null = null;
   try { await api.updateProvider(name); } catch (e) { if (!(e instanceof ApiError && e.kind === 'aborted')) error = text(e); }
-  set((s) => { const b = new Set(s.busyProviders); b.delete(name); return { busyProviders: b, providerErrors: error ? { ...s.providerErrors, [name]: error } : s.providerErrors }; });
+  set((s) => { const b = new Set(s.busyProviders); b.delete(name); return { busyProviders: b, providerErrors: error ? dict(s.providerErrors, { [name]: error }) : s.providerErrors }; });
   return error;
 }
 export async function updateProvider(name: string, quiet = false): Promise<boolean> {
