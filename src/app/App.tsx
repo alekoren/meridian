@@ -2,14 +2,14 @@ import { ChevronsUpDown, Ellipsis, Search, ServerCog, WifiOff } from 'lucide-rea
 import { Component, type ComponentType, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { setPauseWhenHidden } from '@/api/client';
-import { common, defineMessages, useM } from '@/i18n';
+import { common, defineMessages, getM, useM } from '@/i18n';
 import { speed } from '@/lib/format';
 import { activeBackend, connect, reconnect, useSession } from '@/stores/session';
 import { useSettings } from '@/stores/settings';
 import { useTraffic } from '@/stores/traffic';
 import { Button, cx, Empty, Menu, Sheet, Skeleton } from '@/ui';
 import { Sparkline } from '@/ui/charts';
-import { dismissConfirm, dismissToast, useConfirm, useToasts } from '@/ui/toast';
+import { dismissConfirm, dismissToast, toast, useConfirm, useToasts } from '@/ui/toast';
 import { glide } from './hooks';
 import { NAV, navMsgs } from './nav';
 import { Palette, usePalette } from './Palette';
@@ -33,7 +33,7 @@ const m = defineMessages({
   denied: ['Ядро отвечает, но секрет больше не подходит. Данные на экране устарели.', 'The core answers but no longer accepts the secret. Data on screen is stale.'],
   mixed: ['Браузер не пускает страницу HTTPS к ядру по HTTP. Откройте панель с адреса самого ядра.', 'The browser blocks an HTTPS page from reaching a core over HTTP. Open the panel from the core itself.'],
   connecting: ['Подключение', 'Connecting'], online: ['На связи', 'Online'], offline: ['Нет связи', 'Offline'], stale: ['Переподключение', 'Reconnecting'],
-  crash: ['Экран не открылся', 'This screen failed'], crashHint: ['Остальные разделы работают. Попробуйте открыть его ещё раз.', 'Other sections still work. Try opening it again.'], viewOnly: ['Только просмотр', 'View only'],
+  crash: ['Экран не открылся', 'This screen failed'], crashHint: ['Остальные разделы работают. Попробуйте открыть его ещё раз.', 'Other sections still work. Try opening it again.'], noPanel: ['Файлы панели сейчас недоступны. Попробуйте чуть позже.', 'The panel files are not available right now. Try again in a moment.'], viewOnly: ['Только просмотр', 'View only'],
 });
 
 export function useTheme() {
@@ -49,11 +49,20 @@ export function useTheme() {
   }, [theme, oled, accent, motion, lang]);
 }
 
-class Boundary extends Component<{ children: ReactNode; fallback: (reset: () => void) => ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
+class Boundary extends Component<{ children: ReactNode; fallback: (reset: () => void, busy: boolean) => ReactNode }, { failed: boolean; busy: boolean }> {
+  override state = { failed: false, busy: false };
+  gone = false;
   static getDerivedStateFromError() { return { failed: true }; }
   override componentDidCatch(e: unknown) { console.error(e); }
-  override render() { return this.state.failed ? this.props.fallback(() => { if (codeMissing) location.reload(); else this.setState({ failed: false }); }) : this.props.children; }
+  override componentWillUnmount() { this.gone = true; }
+  /** The core that serves the panel may be restarting: a reload would then replace the panel with the browser's own error page. */
+  reload = async () => {
+    this.setState({ busy: true }); const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 5000);
+    const ok = await fetch(location.href, { cache: 'no-store', signal: ctl.signal }).then((r) => r.ok, () => false); clearTimeout(timer);
+    if (this.gone) return;
+    if (ok) location.reload(); else { this.setState({ busy: false }); toast(getM(m).noPanel, 'bad'); }
+  };
+  override render() { return this.state.failed ? this.props.fallback(() => { if (codeMissing) void this.reload(); else this.setState({ failed: false }); }, this.state.busy) : this.props.children; }
 }
 
 const Mark = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden><circle cx="12" cy="12" r="9.2" /><path d="M12 2.8c3.2 2.6 4.8 5.6 4.8 9.2s-1.6 6.6-4.8 9.2" /><circle cx="16.3" cy="9" r="2.3" fill="var(--accent)" stroke="none" /></svg>;
@@ -110,7 +119,7 @@ export function App() {
   // Back and shortcuts can change the section under an open window that belongs to the previous one.
   useEffect(() => { setMore(false); usePalette.getState().set(false); dismissConfirm(); }, [route]);
   const Page = pages[route];
-  if (!shell || !activeBackend()) return <><Boundary fallback={(reset) => <Empty icon={WifiOff} title={t.crash} action={<Button onClick={reset}>{c.retry}</Button>} />}><Suspense fallback={null}><Setup /></Suspense></Boundary><Toasts /><Confirm /></>;
+  if (!shell || !activeBackend()) return <><Boundary fallback={(reset, busy) => <Empty icon={WifiOff} title={t.crash} action={<Button busy={busy} onClick={reset}>{c.retry}</Button>} />}><Suspense fallback={null}><Setup /></Suspense></Boundary><Toasts /><Confirm /></>;
   const link = (r: Route, I: (typeof NAV)[number]['icon'], cls = '') => <a key={r} href={href(r)} className={cx('nav-link', cls, route === r && 'is-on')} aria-current={route === r ? 'page' : undefined} title={n[r]} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); setMore(false); if (route === r) scrollTo({ top: 0, behavior: glide() }); else navigate(r); }}><I size={19} strokeWidth={1.8} /><span>{n[r]}</span></a>;
   return (
     <div className="app">
@@ -125,7 +134,7 @@ export function App() {
       <main id="main" tabIndex={-1}>
         {status !== 'online' && epoch > 0 && <div className="banner" role="alert"><WifiOff size={16} /><span className="grow">{error?.kind === 'unauthorized' ? t.denied : error?.kind === 'mixed' ? t.mixed : t.lost}</span>{error?.kind === 'unauthorized' && <Button variant="ghost" onClick={() => navigate('settings', { section: 'cores' })}>{t.manage}</Button>}<Button variant="ghost" onClick={reconnect}>{c.retry}</Button></div>}
         {viewOnly && <div className="banner is-quiet"><span className="grow">{t.viewOnly}</span><Button variant="ghost" onClick={() => navigate('settings', { section: 'safety' })}>{c.settings}</Button></div>}
-        <Boundary key={route} fallback={(reset) => <Empty icon={WifiOff} title={t.crash} action={<Button onClick={reset}>{c.retry}</Button>}>{t.crashHint}</Empty>}>
+        <Boundary key={route} fallback={(reset, busy) => <Empty icon={WifiOff} title={t.crash} action={<Button busy={busy} onClick={reset}>{c.retry}</Button>}>{t.crashHint}</Empty>}>
           <Suspense fallback={<div className="col" style={{ gap: 14 }}><Skeleton h={30} w={180} /><Skeleton h={120} r={14} /><Skeleton h={220} r={14} /></div>}><Page /></Suspense>
         </Boundary>
       </main>
