@@ -1,7 +1,7 @@
 import { Eye, EyeOff, PlugZap, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, type Backend, type ErrorKind, isMixedContent } from '@/api/client';
-import { defineMessages, useM } from '@/i18n';
+import { common, defineMessages, useM } from '@/i18n';
 import { connect, normalizeUrl, probe, removeBackend, saveBackend, useSession } from '@/stores/session';
 import { useSettings } from '@/stores/settings';
 import { Button, IconButton, Segmented, Spinner, TextField } from '@/ui';
@@ -28,12 +28,13 @@ export function BackendForm({ initial, onDone }: { initial?: Partial<Backend>; o
   const t = useM(m); const e = useM(errorText);
   const [url, setUrl] = useState(initial?.url ?? (/^https?:$/.test(location.protocol) && !initial ? location.origin : '')); const [secret, setSecret] = useState(initial?.secret ?? ''); const [name, setName] = useState(initial?.name ?? '');
   const [seen, setSeen] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState<{ field: 'url' | 'secret'; text: string } | null>(null);
+  const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault(); if (busy) return;
     let clean: string; try { clean = normalizeUrl(url); } catch { setErr({ field: 'url', text: t.badUrl }); return; }
     if (isMixedContent(clean)) { setErr({ field: 'url', text: e.mixed }); return; }
-    setBusy(true); setErr(null);
-    try { await probe({ url: clean, secret }); onDone(saveBackend({ id: initial?.id, name: name.trim() || new URL(clean).host, url: clean, secret })); }
+    setBusy(true); setErr(null); const key = secret.trimEnd();
+    try { await probe({ url: clean, secret: key }); if (alive.current) onDone(saveBackend({ id: initial?.id, name: name.trim() || new URL(clean).host, url: clean, secret: key })); }
     catch (x) { const k = x instanceof ApiError ? x.kind : 'network'; setErr({ field: k === 'unauthorized' ? 'secret' : 'url', text: e[k] }); setBusy(false); }
   };
   return (
@@ -46,9 +47,9 @@ export function BackendForm({ initial, onDone }: { initial?: Partial<Backend>; o
   );
 }
 export default function Setup() {
-  const t = useM(m); const e = useM(errorText); const { backends, status, error, activeId } = useSession(); const { lang, set } = useSettings(); const [edit, setEdit] = useState<Backend | null>(null);
+  const t = useM(m); const c = useM(common); const e = useM(errorText); const { backends, status, error, activeId } = useSession(); const { lang, set } = useSettings(); const [edit, setEdit] = useState<Backend | null>(null);
   const cur = backends.find((b) => b.id === activeId); const [form, setForm] = useState(false);
-  const showForm = !backends.length || form || !!edit;
+  const showForm = !backends.length || form || !!edit; const close = () => { setForm(false); setEdit(null); };
   return (
     <main className="setup">
       <div className="setup-in">
@@ -57,7 +58,8 @@ export default function Setup() {
         {cur && status === 'connecting' && <p className="row"><Spinner /> {t.connecting} {cur.name}</p>}
         {cur && status === 'failed' && error && <p className="setup-err" role="alert"><PlugZap size={18} /><span><b>{cur.name}</b><br />{e[error.kind]}</span></p>}
         {backends.length > 0 && !showForm && <section className="col"><h2>{t.saved}</h2><ul className="setup-list">{backends.map((b) => <li key={b.id} className="row"><button type="button" className="grow" onClick={() => void connect(b.id)}><b>{b.name}</b><small className="mono muted truncate">{b.url}</small></button><Button variant="ghost" onClick={() => setEdit(b)}>{t.edit}</Button><IconButton icon={Trash2} label={`${t.del}: ${b.name}`} onClick={async () => { if (await confirm({ title: t.delAsk(b.name), body: t.delBody, confirmLabel: t.del, danger: true })) removeBackend(b.id); }} /></li>)}</ul><Button onClick={() => setForm(true)}>{t.other}</Button></section>}
-        {showForm && <BackendForm key={edit?.id ?? 'new'} initial={edit ?? undefined} onDone={(id) => void connect(id)} />}
+        {showForm && <BackendForm key={edit?.id ?? 'new'} initial={edit ?? undefined} onDone={(id) => { close(); void connect(id); }} />}
+        {showForm && backends.length > 0 && <Button variant="ghost" onClick={close}>{c.cancel}</Button>}
         {showForm && <p className="form-hint">{t.noSecret}</p>}
       </div>
     </main>

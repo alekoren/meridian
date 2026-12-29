@@ -101,7 +101,7 @@ function Tip({ x, w, children }: { x: number; w: number; children: ReactNode }) 
 }
 /** Axis step for byte values. Rounded in the unit of the largest value, so labels read 0.5, 1, 1.5 GB. */
 export function axisStep(max: number, lines: number): number {
-  const top = Math.max(max, 1); let unit = 1024 ** Math.floor(Math.log(top) / Math.log(1024));
+  const top = max > 1 && max < Infinity ? max : 1; let unit = 1024 ** Math.floor(Math.log(top) / Math.log(1024));
   for (;;) {
     const v = top / lines / unit; const p = 10 ** Math.floor(Math.log10(v)); const m = v / p;
     const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;

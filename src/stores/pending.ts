@@ -49,7 +49,11 @@ export function buildPatch(cfg: Configs, values: Record<string, unknown>): Confi
 export async function applyConfig(values: Record<string, unknown>): Promise<string[]> {
   let before = useSession.getState().configs; if (!before) return Object.keys(values);
   // `enable` has to go along with any other tun key, and the value on screen may be old: another browser could have switched TUN.
-  if (Object.keys(values).some((p) => p.startsWith('tun.')) && !('tun.enable' in values)) before = await refreshConfigs();
+  if (Object.keys(values).some((p) => p.startsWith('tun.')) && !('tun.enable' in values)) {
+    before = await refreshConfigs();
+    // Sent anyway, so check it too: when TUN fails to start with the new value, the core keeps the value and turns TUN off.
+    values = { ...values, 'tun.enable': !!before.tun?.enable };
+  }
   // Read before the request: the screen reconciles as soon as the new config arrives and forgets what was put back.
   const known = usePending.getState().changes;
   const after = await patchConfigs(buildPatch(before, values));
