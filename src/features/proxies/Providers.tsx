@@ -4,7 +4,7 @@ import { useCanWrite } from '@/app/hooks';
 import type { ProxyProvider } from '@/api/types';
 import { useM } from '@/i18n';
 import { ago, bytes, dateTime } from '@/lib/format';
-import { canUpdate, nodeKey, testNodes, testProvider, updateProvider, useProxies } from '@/stores/proxies';
+import { canUpdate, nodeKey, testNode, testProvider, updateProvider, useProxies } from '@/stores/proxies';
 import { useSettings, useUi } from '@/stores/settings';
 import { Badge, Button, cx, Empty, IconButton } from '@/ui';
 import { Meter } from '@/ui/charts';
@@ -47,5 +47,5 @@ function ProviderNodes({ p, keys, url, query, test, onInfo, write }: { p: ProxyP
   const fresh = useMemo(() => { const hit = query ? keys.filter((k) => test(searchText(k, nodes[k]))) : keys; return sortKeys({ nodes, index }, hit.length ? hit : keys, url, sort, new Set(favorites)); }, [keys, query, test, nodes, index, url, sort, favorites]);
   const shown = useSettled(fresh, () => busy || pressed.down.current, [p.name, query, sort, favorites.join(), url, keys.length].join('\n')); const sections = useMemo(() => [{ id: '', keys: shown }], [shown]);
   if (!keys.length) return <p className="muted">{t.noNodes}</p>;
-  return <div onPointerDownCapture={pressed.onPointerDown}><NodeGrid sections={sections} url={url} label={p.name} action={null} write={write} collapsed={NO_SHUT} onPick={() => {}} onTest={(k) => void testNodes([k], url)} onInfo={(k) => onInfo({ key: k, url })} /></div>;
+  return <div onPointerDownCapture={pressed.onPointerDown}><NodeGrid sections={sections} url={url} label={p.name} action={null} write={write} collapsed={NO_SHUT} onPick={() => {}} onTest={(k) => void testNode(k, url, p.expectedStatus)} onInfo={(k) => onInfo({ key: k, url, expected: p.expectedStatus })} /></div>;
 }

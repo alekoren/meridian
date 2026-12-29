@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setTransport, type RequestOptions, type Transport } from '@/api/client';
 import type { Proxy, ProxyGroup, ProxyProvider } from '@/api/types';
 import { sectionsOf, sortKeys, statsOf, subscriptionView, toRows } from '@/features/proxies/logic';
-import { buildState, cancelTests, chainKeys, connectionsOffMember, delayOf, leafKey, memberKeys, memberReading, nodeKey, readingOf, refreshGroups, resolveMembers, selectNode, testGroup, testNodes, unfixGroup, updateAllProviders, useProxies } from '@/stores/proxies';
+import { buildState, cancelTests, chainKeys, connectionsOffMember, delayOf, leafKey, memberKeys, memberReading, nodeKey, readingOf, refreshGroups, loadProxies, resolveMembers, selectNode, testAll, testGroup, testNode, testNodes, unfixGroup, updateAllProviders, useProxies } from '@/stores/proxies';
 import { useConnections } from '@/stores/connections';
 import { useSettings } from '@/stores/settings';
-import { useToasts } from '@/ui/toast';
+import { useConfirm, useToasts } from '@/ui/toast';
 import { ApiError } from '@/api/client';
 
 const U = 'https://www.gstatic.com/generate_204'; const V = 'https://video.example/204';
@@ -82,6 +82,11 @@ describe('latency pool', () => {
     await Promise.all([testNodes(names.slice(0, 20)), testNodes(names.slice(10)), testNodes(names, V)]);
     expect(peak).toBe(4); expect(calls.length).toBe(60); expect(S().progress).toBeNull(); expect(S().testing.size).toBe(0);
   });
+  it('leaves a free place among the six requests a browser sends at once', async () => {
+    useSettings.setState({ testConcurrency: 64 }); const names = Array.from({ length: 20 }, (_, i) => `n${i}`); load(names.map((n) => node(n)));
+    let now = 0; let peak = 0; reply = async () => { peak = Math.max(peak, ++now); await new Promise((r) => setTimeout(r, 2)); now--; return { delay: 10 }; };
+    await testNodes(names); expect(peak).toBe(5); expect(calls.length).toBe(20);
+  });
   it('records 504 as no answer but not 404', async () => {
     load([node('a'), node('b')]); reply = (_m, p) => { throw new ApiError('http', 'x', p.includes('/a/') ? 504 : 404); };
     await testNodes(['a', 'b']); expect(readingOf(S().nodes.a, U).ms).toBe(0); expect(readingOf(S().nodes.b, U).ms).toBeUndefined();
@@ -117,7 +122,7 @@ describe('switching', () => {
   });
   it('says so when the core keeps another node in spite of the pin', async () => {
     load([group('U', ['a', 'b'], { type: 'URLTest', fixed: '' }), node('a'), node('b')]);
-    reply = (_m, p) => (p === '/group' ? { proxies: [group('U', ['a', 'b'], { type: 'URLTest', fixed: 'b', now: 'a' })] } : undefined);
+    const g = group('U', ['a', 'b'], { type: 'URLTest', fixed: 'b', now: 'a' }); reply = (_m, p) => (p === '/group' ? { proxies: [g] } : p === '/proxies/U' ? g : undefined);
     await selectNode('U', 'b'); expect(S().nodes.U).toMatchObject({ now: 'a', fixed: 'b' }); expect(useToasts.getState().items.at(-1)?.text).toContain('but a is in use now');
   });
   it('closes only connections of the group that use another node', () => {
@@ -164,7 +169,7 @@ describe('choice and automatic mode in quick succession', () => {
     reply = async (m, p, o) => {
       if (m === 'PUT') { await new Promise((r) => setTimeout(r, 30)); if (failPut) throw new ApiError('http', 'put refused', 500); st.now = st.fixed = (o!.body as { name: string }).name; return undefined; }
       if (m === 'DELETE') { await new Promise((r) => setTimeout(r, 5)); if (failDelete) throw new ApiError('http', 'delete refused', 500); st.fixed = ''; st.now = 'n1'; return undefined; }
-      if (p === '/group') return { proxies: [group('A', ['n1', 'n2'], { type: 'URLTest', ...st })] };
+      const g = group('A', ['n1', 'n2'], { type: 'URLTest', ...st }); if (p === '/group') return { proxies: [g] }; if (p === '/proxies/A' && m === 'GET') return g;
       return plain(m, p, o);
     };
     return st;
@@ -192,4 +197,89 @@ describe('names that every object has', () => {
     await refreshGroups(); expect((S().nodes['constructor'] as unknown as { now: string }).now).toBe('b');
     await selectNode('constructor', 'a'); expect(S().pending.constructor).toBeUndefined();
   });
+});
+
+describe('expected status', () => {
+  /** The core: `bad` answers, but not with the expected status. The delay call says 200 in both cases, only the list tells. */
+  function strict() {
+    const verdict = { bad: at(30), good: at(30) }; const sent: string[] = [];
+    const list = () => rec([group('S', ['bad', 'good'], { type: 'URLTest', fixed: '', now: 'good', testUrl: V, expectedStatus: '204' }), group('P', ['bad', 'free'], { type: 'Fallback', fixed: '', testUrl: V, expectedStatus: '*' }), node('free'), ...(['bad', 'good'] as const).map((n) => node(n, { extra: { [V]: { alive: verdict[n][0]!.delay > 0, history: verdict[n] } } }))]);
+    load(Object.values(list()));
+    reply = (_m, p, o) => {
+      const n = /^\/proxies\/(\w+)\/delay/.exec(p)?.[1];
+      if (n) { const x = o!.query!.expected as string | undefined; sent.push(`${n} ${x ?? '-'}`); if (n in verdict) verdict[n as 'bad'] = at(n === 'bad' && x ? 0 : 30, new Date().toISOString()); return { delay: 30 }; }
+      if (p === '/proxies') return { proxies: list() }; if (p === '/providers/proxies') return { providers: {} }; if (p === '/group') return { proxies: Object.values(list()).filter((x) => 'all' in x) };
+      return undefined;
+    };
+    return sent;
+  }
+  it('one node is judged like in the test of its group', async () => {
+    const sent = strict(); await testNode('bad', V, '204'); expect(sent).toEqual(['bad 204']); expect(readingOf(S().nodes.bad, V).ms).toBe(0);
+  });
+  it('"Test all" uses the expected status of a group with the same address', async () => {
+    const sent = strict(); useSettings.setState({ testUrl: V }); await testAll();
+    expect(sent.sort()).toEqual(['bad 204', 'free -', 'good 204']); expect(readingOf(S().nodes.bad, V).ms).toBe(0); expect(readingOf(S().nodes.good, V).ms).toBe(30);
+    const other = strict(); useSettings.setState({ testUrl: U }); await testAll(); expect(other.sort()).toEqual(['bad -', 'free -', 'good -']);
+  });
+  it('the verdict of the core survives a parallel test', async () => {
+    strict(); const base = reply; let release = () => {}; reply = (m, p, o) => (p.includes('/free/') ? new Promise((r) => { release = () => r({ delay: 5 }); }) : base(m, p, o));
+    const long = testNodes(['free'], V); await testGroup('S'); release(); await long; expect(readingOf(S().nodes.bad, V).ms).toBe(0);
+  });
+});
+
+describe('pin on a node that does not answer', () => {
+  const conn = (id: string, node: string, g = 'F') => ({ id, chains: [node, g] }) as never;
+  /** Like the core: Fallback drops the pin while it answers a read, and that one answer names the next node instead of the one in use. */
+  function core() {
+    load([group('F', ['n1', 'n2', 'n3'], { type: 'Fallback', fixed: '', now: 'n1' }), group('X', ['n1', 'n2']), node('n1'), node('n2'), node('n3')]);
+    live(); useConnections.setState({ active: [conn('c1', 'n1')] }); let fixed = '';
+    const read = () => { const drop = fixed === 'n2'; if (drop) fixed = ''; return group('F', ['n1', 'n2', 'n3'], { type: 'Fallback', fixed, now: drop ? 'n3' : fixed || 'n1' }); };
+    reply = (m, p, o) => { if (m === 'PUT' && p === '/proxies/F') fixed = (o!.body as { name: string }).name; if (m !== 'GET') return undefined; if (p === '/proxies/F') return read(); if (p === '/group') return { proxies: [read(), group('X', ['n1', 'n2'])] }; return undefined; };
+  }
+  const text = () => useToasts.getState().items.map((x) => x.text).join('\n'); const closed = () => calls.filter((c) => c.startsWith('DELETE /connections'));
+  it('says that Fallback stays automatic and closes nothing', async () => {
+    core(); useSettings.setState({ closeOnSwitch: true }); await selectNode('F', 'n2');
+    expect(S().nodes.F).toMatchObject({ now: 'n1', fixed: '' }); expect(text()).toContain('F: n2 was not pinned, the choice stays automatic. n1 is in use now'); expect(text()).not.toContain('pinned to'); expect(closed()).toEqual([]);
+  });
+  it('still closes the old connections after a pin that holds', async () => {
+    core(); useSettings.setState({ closeOnSwitch: true }); await selectNode('F', 'n3'); expect(S().nodes.F).toMatchObject({ now: 'n3', fixed: 'n3' }); expect(closed()).toEqual(['DELETE /connections/c1']);
+  });
+  it('is not misled when another group is switched meanwhile', async () => {
+    core(); useSettings.setState({ closeOnSwitch: true }); const base = reply;
+    reply = async (m, p, o) => { const slow = m === 'PUT' && p === '/proxies/X' ? 40 : m === 'GET' ? 10 : 0; const r = base(m, p, o); await new Promise((f) => setTimeout(f, slow)); return r; };
+    const a = selectNode('F', 'n2'); await new Promise((f) => setTimeout(f, 5)); await Promise.all([a, selectNode('X', 'n2')]);
+    expect(closed()).toEqual([]); expect(text()).not.toContain('pinned to'); expect(S().nodes.F).toMatchObject({ now: 'n1', fixed: '' });
+  });
+  it('closes and offers nothing when the core cannot be asked', async () => {
+    for (const closeOnSwitch of [true, false]) {
+      core(); useToasts.setState({ items: [] }); useSettings.setState({ closeOnSwitch }); const base = reply; reply = (m, p, o) => { if (m === 'GET') throw new ApiError('network', 'x'); return base(m, p, o); };
+      await selectNode('F', 'n2'); expect(closed()).toEqual([]); expect(useToasts.getState().items).toMatchObject([{ text: 'F: asked to pin n2, but could not check what is in use now', action: undefined }]);
+    }
+  });
+  it('an older reply about all groups does not undo it', async () => {
+    core(); const base = reply; let late = () => {}; const old = group('F', ['n1', 'n2', 'n3'], { type: 'Fallback', fixed: 'n2', now: 'n2' });
+    reply = (m, p, o) => { if (p === '/group') return new Promise((r) => { late = () => r({ proxies: [old] }); }); const r = base(m, p, o); if (m === 'GET' && p === '/proxies/F' && !poll) poll = refreshGroups(); return r; };
+    let poll: Promise<void> | undefined; await selectNode('F', 'n2'); late(); await poll; expect(S().nodes.F).toMatchObject({ now: 'n1', fixed: '' });
+  });
+});
+
+describe('offer to close old connections', () => {
+  const conn = (id: string, node: string) => ({ id, chains: [node, 'G'] }) as never;
+  const begin = async () => { load([group('G', ['a', 'b']), node('a'), node('b')]); const base = reply; reply = (m, p, o) => (p === '/group' ? { proxies: [] } : base(m, p, o)); live(); useConnections.setState({ active: [conn('old', 'a')] }); await selectNode('G', 'b'); const x = useToasts.getState().items.at(-1)!; expect(x.action?.label).toBe('Close old: 1'); return x; };
+  it('disappears when the group is switched again', async () => {
+    const x = await begin(); await selectNode('G', 'a'); expect(useToasts.getState().items.some((i) => i.id === x.id)).toBe(false); expect(useToasts.getState().items.at(-1)?.action).toBeUndefined();
+  });
+  it('is void when the group was switched before the question was answered', async () => {
+    const x = await begin(); x.action!.run(); const { req } = useConfirm.getState(); await selectNode('G', 'a'); req!.resolve(true); await new Promise((r) => setTimeout(r, 5)); expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
+  });
+  it('works otherwise', async () => {
+    const x = await begin(); x.action!.run(); useConfirm.getState().req!.resolve(true); await new Promise((r) => setTimeout(r, 5)); expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /connections/old']);
+  });
+});
+
+it('a group that changed its type or expected status is shown as it is now', async () => {
+  load([group('G', ['a'], { type: 'Fallback', fixed: '', expectedStatus: '*' }), node('a')]); let g = group('G', ['a'], { type: 'URLTest', fixed: '', expectedStatus: '*' });
+  reply = (_m, p) => (p === '/proxies' ? { proxies: rec([g, node('a')]) } : { providers: {} });
+  await loadProxies(); expect(S().nodes.G!.type).toBe('URLTest');
+  g = { ...g, expectedStatus: '204' } as ProxyGroup; await loadProxies(); expect(S().nodes.G).toMatchObject({ expectedStatus: '204' });
 });
