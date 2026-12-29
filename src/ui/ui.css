@@ -28,7 +28,7 @@
 textarea.field { height: auto; padding: 10px 12px; resize: vertical; color: var(--text); }
 .form-field { display: grid; gap: 5px; min-width: 0; } .form-field > label { font-weight: 550; font-size: var(--fs-sm); }
 .form-hint { color: var(--muted); font-size: var(--fs-sm); line-height: 1.4; max-width: 68ch; } .form-error { color: var(--down); font-size: var(--fs-sm); }
-.switch { width: 38px; height: 23px; padding: 2px; border-radius: 99px; background: var(--line-2); flex: none; position: relative; transition: background var(--t); }
+.switch { width: 38px; height: 23px; padding: 2px; border-radius: 99px; background: var(--idle); flex: none; position: relative; transition: background var(--t); }
 .switch::after { content: ''; position: absolute; inset: -11px -4px; }
 .switch i { display: block; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: translate var(--t); }
 .switch[aria-checked='true'] { background: var(--accent); } .switch[aria-checked='true'] i { translate: 15px 0; } .switch:disabled { opacity: .45; }

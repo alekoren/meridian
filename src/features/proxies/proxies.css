@@ -5,7 +5,7 @@
 .prx-star { fill: currentColor; color: var(--accent); }
 .prx-note { color: var(--muted); max-width: 72ch; }
 .prx-link { display: inline-flex; align-items: center; gap: 7px; min-height: var(--ctl); font-weight: 550; text-decoration: none; }
-.prx-lat { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 44px; flex: none; } .prx-lat > i { font-style: normal; color: var(--faint); margin-right: -4px; } .prx-lat.is-other .lat { font-weight: 450; color: var(--muted); } .prx-lat .lat { justify-items: end; }
+.prx-lat { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 44px; flex: none; } .prx-lat > i { font-style: normal; color: var(--muted); margin-right: -4px; } .prx-lat.is-other .lat { font-weight: 450; color: var(--muted); } .prx-lat .lat { justify-items: end; }
 .prx-stop { min-width: 168px; }
 
 /* master-detail */

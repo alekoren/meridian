@@ -26,7 +26,7 @@ export function Palette() {
     const f = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') { e.preventDefault(); set(!usePalette.getState().open); return; }
       const el = e.target as HTMLElement; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable;
-      if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open], [role=menu]')) return;
       if (e.key === '/') { const s = document.querySelector<HTMLElement>('main [data-search]'); if (s) { e.preventDefault(); s.focus(); } }
       else if (/^[0-9]$/.test(e.key)) { const n = NAV[(Number(e.key) + 9) % 10]; if (n) navigate(n.route); }
     };
@@ -62,7 +62,7 @@ function Inner({ onClose }: { onClose: () => void }) {
       <div className="pal">
         <SearchField autoFocus value={q} onChange={(v) => { setQ(v); setAt(0); }} placeholder={t.ph} role="combobox" aria-expanded aria-controls="pal-list" aria-activedescendant={items[cur] ? `pal-${cur}` : undefined} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt((cur + 1) % items.length); } else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((cur - 1 + items.length) % items.length); } else if (e.key === 'Enter') { e.preventDefault(); go(cur); } }} />
         <ul ref={list} id="pal-list" role="listbox" aria-label={t.title}>{items.map((x, i) => <li key={x.key} id={`pal-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => i !== cur && setAt(i)} onClick={() => go(i)}><x.icon size={17} /><span className="wrap-any">{x.label}</span>{x.hint && <small className="truncate">{x.hint}</small>}</li>)}</ul>
-        {!items.length && <p className="muted" style={{ padding: 12 }}>{t.none}</p>}
+        <p role="status" className="muted" style={items.length ? undefined : { padding: 12 }}>{!items.length && t.none}</p>
       </div>
     </Sheet>
   );

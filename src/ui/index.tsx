@@ -50,7 +50,7 @@ export function SearchField({ value, onChange, placeholder, className, ...p }: {
   return (
     <label className={cx('field search', className)}>
       <Search size={16} />
-      <input type="text" inputMode="search" enterKeyHint="search" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label={placeholder ?? c.search} data-search data-autofocus={p.autoFocus || undefined} value={value} placeholder={placeholder ?? c.search} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.stopPropagation(); onChange(''); } }} {...p} />
+      <input type="text" inputMode="search" enterKeyHint="search" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label={placeholder ?? c.search} data-search data-autofocus={p.autoFocus || undefined} value={value} placeholder={placeholder ?? c.search} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); } /* preventDefault: a dialog around the field stays open */ }} {...p} />
       {value && <button type="button" className="field-x" aria-label={c.clearSearch} onClick={() => onChange('')}><X size={15} /></button>}
     </label>
   );
@@ -143,6 +143,8 @@ export function Sheet({ open, onClose, title, subtitle, children, footer, size =
   const ref = useOverlay(open, onClose);
   const id = useId();
   const drag = useRef<{ y: number; t: number } | null>(null);
+  // Selecting text in a field and releasing the button outside also ends in a click on the dialog itself.
+  const outside = useRef(false);
   if (!open) return null;
   const move = (e: React.PointerEvent) => { if (drag.current && ref.current) ref.current.style.translate = `0 ${Math.max(0, e.clientY - drag.current.y)}px`; };
   const end = (e: React.PointerEvent) => {
@@ -152,7 +154,7 @@ export function Sheet({ open, onClose, title, subtitle, children, footer, size =
     if (dy > 110 || (dy > 30 && v > 0.5)) onClose();
   };
   return createPortal(
-    <dialog ref={ref} className={`sheet sheet-${size}`} aria-labelledby={id} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <dialog ref={ref} className={`sheet sheet-${size}`} aria-labelledby={id} onPointerDown={(e) => { outside.current = e.target === e.currentTarget; }} onClick={(e) => { if (e.target === e.currentTarget && outside.current) onClose(); }}>
       <div className="sheet-in">
         <div className="sheet-grab" onPointerDown={(e) => { drag.current = { y: e.clientY, t: e.timeStamp }; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={move} onPointerUp={end} onPointerCancel={end}><i /></div>
         <header className="sheet-head"><div className="grow"><h2 id={id} className="wrap-any">{title}</h2>{subtitle && <div className="muted wrap-any">{subtitle}</div>}</div><IconButton icon={X} label={c.close} onClick={onClose} /></header>
@@ -187,7 +189,7 @@ export function Menu({ items, trigger, label }: { items: (MenuItem | null | fals
     const list = [...(pop.current?.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? [])];
     const i = list.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (e.key === 'Tab') close(false);
+    else if (e.key === 'Tab') close(); // the browser then moves on from the button, not from the end of the page
     else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
     else if (e.key === 'Home') { e.preventDefault(); list[0]?.focus(); }
