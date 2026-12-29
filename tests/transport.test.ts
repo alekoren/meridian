@@ -77,6 +77,17 @@ describe('connecting again to the same core', () => {
     const id = add('old'); await connect(id); log(); saveBackend({ ...useSession.getState().backends[0]!, id, secret: 'new' }); asked = [];
     reconnect(); await flush(); expect(useLogs.getState().lines).toHaveLength(0); expect(asked[0]!.auth).toBe('Bearer new');
   });
+  it('does not get stuck when pressed while a second connection to the same core is being made', async () => {
+    const id = add(); await connect(id); const again = connect(id); reconnect(); await again; await flush(); expect(useSession.getState().status).toBe('online');
+  });
+  it('starts afresh when the address was changed', async () => {
+    const id = add(); await connect(id); log(); saveBackend({ ...useSession.getState().backends[0]!, id, url: 'http://b:2' });
+    reconnect(); await flush(); expect(useLogs.getState().lines).toHaveLength(0); expect(new URL(sockets('/traffic').at(-1)!.url).host).toBe('b:2');
+  });
+  it('an older attempt that fails later does not undo it', async () => {
+    const id = add(); let fail!: (e: Error) => void; answer = () => new Promise((_, no) => { fail = no; });
+    const first = connect(id); await flush(); answer = core; reconnect(); await flush(); fail(new TypeError('late')); await first; expect(useSession.getState().status).toBe('online');
+  });
   it('does not get stuck when pressed before the first connection is ready', async () => {
     const first = connect(add()); reconnect(); await first; await flush(); expect(useSession.getState().status).toBe('online');
   });
