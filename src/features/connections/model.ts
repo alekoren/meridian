@@ -113,7 +113,8 @@ export function rulePayloadFor(c: Conn, kind: RuleKind): string {
     case 'DOMAIN-SUFFIX': return domain && siteOf(domain);
     case 'IP-CIDR': return dst && !isFakeIp(c, dst) ? cidr(dst) : '';
     case 'SRC-IP-CIDR': return c.device ? cidr(c.device.split('%')[0]!) : '';
-    case 'PROCESS-NAME': return m.process;
+    // The core splits a rule at commas and would refuse the whole config.
+    case 'PROCESS-NAME': return m.process.includes(',') ? '' : m.process;
   }
 }
 /** One YAML list item for `rules:`. Quoted when plain YAML would misread it. `source` limits the rule to one device address. */

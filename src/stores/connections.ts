@@ -96,6 +96,8 @@ export function ingest(s: ConnectionsSnapshot, now = Date.now()) {
   else useConnections.setState({ ...totals, active: [...next.values()], closed, at: now });
 }
 export function setPaused(paused: boolean) { useConnections.setState(paused ? { paused, behind: 0, behindOpened: 0 } : { paused, behind: 0, behindOpened: 0, active: [...live.values()], closed, at: lastAt || Date.now() }); }
+/** How many are open in the core now, also while the list is paused. */
+export const openNow = () => live.size;
 export function clearClosed() { closed = []; useConnections.setState({ closed: [] }); }
 export const resetConnectionsForTest = () => { live = new Map(); closed = []; lastAt = 0; resetDeviceStats(); useConnections.setState(empty); };
 
