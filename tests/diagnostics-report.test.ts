@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildReport, Redactor, type ReportInput, type ReportWords } from '@/features/dns/report';
 const words = { node: 'узел', address: 'адрес', site: 'сайт', link: 'ссылка скрыта', hidden: 'скрыто', device: 'устройство', subscription: 'подписка' };
 const make = (nodes: string[] = [], secrets: string[] = []) => new Redactor(words, { nodes, secrets });
+/** Text put through patterns and total size of the patterns, over every match attempt: unlike time, the same on any machine. */
+const work = (run: () => void) => {
+  const exec = RegExp.prototype.exec; const n = { text: 0, patterns: 0 };
+  RegExp.prototype.exec = function (s: string) { n.text += s.length; n.patterns += this.source.length; return exec.call(this, s); };
+  try { run(); } finally { RegExp.prototype.exec = exec; }
+  return n;
+};
 describe('report redaction', () => {
   it('removes the secret, also URL-encoded', () => { const t = make([], ['p@ss w0rd']).text('a p@ss w0rd b token=p%40ss%20w0rd'); expect(t).not.toMatch(/w0rd|p@ss|p%40/); });
   it('removes IPv4, IPv6, CIDR and mapped addresses but keeps clock times and versions', () => {
@@ -36,7 +43,11 @@ describe('report redaction', () => {
     const t = make().text('192.168.1.20:5000 --> nas:445 error: dial tcp nas:445: lookup nas: no such host; lookup nas on 127.0.0.11:53'); expect(t).not.toContain('nas'); expect(t).toContain('no such host');
   });
   it('leaves ordinary error text readable', () => { expect(make().text('dial tcp: i/o timeout, connection refused by peer')).toBe('dial tcp: i/o timeout, connection refused by peer'); });
-  it('copes with 1500 node names', () => { const n = Array.from({ length: 1500 }, (_, i) => `Node (${i}) x`); const t = performance.now(); expect(make(n).text(n.join('\n'))).not.toContain('Node'); expect(performance.now() - t).toBeLessThan(1500); });
+  it('copes with 1500 node names', () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => `Node (${i}) x`); expect(make(list(1500)).text(list(1500).join('\n'))).not.toContain('Node');
+    // Patterns made of names are what was slow: more names must not mean more or larger patterns.
+    const of = (n: number) => { const r = make(list(n)); return work(() => r.text(list(20).join('\n'))); }; expect(of(1500)).toEqual(of(50));
+  });
 });
 describe('names inside other names', () => {
   const make2 = () => { const r = make(['Acme Oslo gold 07'], ['Oslo', 'gold']); r.subscriptions(['Acme', 'quartz']); return r; };
@@ -49,7 +60,8 @@ describe('text of unknown names', () => {
   it('hides a node that has left the list and a short subscription', () => { expect(make().text('14:05:33 Acme Oslo gone 09 failed to get the second response from http://t.example: EOF')).toBe('14:05:33 [узел 1] failed to get the second response from [ссылка скрыта] EOF'); expect(make().text('initial proxy provider XY error: EOF')).toBe('initial proxy provider [подписка 1] error: EOF'); });
   it('hides a quoted subscription line to its end, quickly at any length', () => {
     expect(make().text('error: port is empty line:vless://x@h.example#Acme Rotterdam 03')).toBe('error: port is empty line:[ссылка скрыта]');
-    const t = performance.now(); expect(make().text(`x line:vless://q ${'a.'.repeat(16000)}`)).toBe('x line:[ссылка скрыта]'); expect(performance.now() - t).toBeLessThan(500);
+    // The long tail is read by the one pattern that removes it, not by all the others.
+    const long = `x line:vless://q ${'a.'.repeat(16000)}`; let out = ''; const n = work(() => { out = make().text(long); }); expect(out).toBe('x line:[ссылка скрыта]'); expect(n.text).toBeLessThan(long.length * 4);
   });
 });
 describe('whole report', () => {
