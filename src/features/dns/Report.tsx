@@ -4,7 +4,7 @@ import { defineMessages, getM, plural, useM } from '@/i18n';
 import { isIp } from '@/lib/domain';
 import { dateTime } from '@/lib/format';
 import { useFailures, useLogs } from '@/stores/logs';
-import { chainOf, delayOf, isGroup, useProxies } from '@/stores/proxies';
+import { chainOf, isGroup, memberReading, testUrlOf, useProxies } from '@/stores/proxies';
 import { useRules } from '@/stores/rules';
 import { activeBackend, useSession } from '@/stores/session';
 import { useSettings } from '@/stores/settings';
@@ -27,7 +27,7 @@ function make(showSites: boolean): string {
   const failures = useFailures.getState().items; const lines = useLogs.getState().lines;
   return buildReport({
     core: s.version, panel: __APP_VERSION__, mode: s.configs?.mode ?? '?', at: dateTime(Date.now()), since: dateTime(useLogs.getState().since ?? Date.now()),
-    groups: p.groups.filter((g) => g !== 'GLOBAL').map((g) => ({ name: g, type: p.map[g]!.type, path: chainOf(p.map, g).slice(1), ms: delayOf(p.map, g, p.map[g]) })),
+    groups: p.groups.filter((g) => g !== 'GLOBAL').map((g) => ({ name: g, type: p.map[g]!.type, path: chainOf(p.map, g).slice(1), ms: memberReading(p, g, testUrlOf(p.map[g])).ms })),
     subscriptions: p.providers.map((x) => ({ name: x.name, nodes: x.proxies.length, updated: when(x.updatedAt ?? ''), error: p.providerErrors[x.name] })),
     sets: r.providers.map((x) => ({ name: x.name, count: x.ruleCount, updated: when(x.updatedAt), error: r.updateErrors[x.name] })),
     rules: r.rules.length, disabledRules: r.rules.filter((x) => x.extra?.disabled).length,

@@ -22,6 +22,23 @@ it('names causes', () => {
   expect(causeOf('i/o timeout')).toBe('timeout'); expect(causeOf('n1.vpn.example:443 connect error: i/o timeout')).toBe('node'); expect(causeOf('n1.vpn.example:443 i/o timeout', 'a.b')).toBe('node'); expect(causeOf('connect: connection refused')).toBe('refused');
   expect(causeOf('lookup a.b: no such host')).toBe('dns'); expect(causeOf('read: connection reset by peer')).toBe('reset'); expect(causeOf('EOF')).toBe('reset'); expect(causeOf('x509: certificate expired')).toBe('tls'); expect(causeOf('network is unreachable')).toBe('unreachable'); expect(causeOf('weird')).toBe('other');
 });
+it('takes no cause from a server name', () => {
+  expect(causeOf('nl-tls.acme.example:443 connect error: dial tcp 1.2.3.4:443: i/o timeout')).toBe('node'); expect(causeOf('authentication.acme.example:443 connect error: connection refused')).toBe('node');
+  expect(causeOf('lookup nl-tls.acme.example: no such host')).toBe('dns'); expect(causeOf('nl.acme.example:443 connect error: remote error: tls: handshake failure')).toBe('tls');
+});
+it('reads a source with a program name', () => {
+  for (const src of ['127.0.0.1:44610(python3.14, uid=2000)', '[::1]:5(a b (c), uid=1)', '127.0.0.1:5(uid=9)']) for (const [group, match] of [['My (x) Group', ' (match DomainSuffix/dead.example)'], ['A x(b)', '']])
+    expect(parseFlow(`[TCP] dial ${group}${match} ${src} --> dead.example:443 error: x`)).toMatchObject({ group, src: src.startsWith('[') ? '::1' : '127.0.0.1', host: 'dead.example', rule: match ? 'DomainSuffix' : '', payload: match ? 'dead.example' : '' });
+});
+it('counts parallel connections once each, whatever the order of their attempts', () => {
+  for (const app of ['', '(curl, uid=1000)']) for (const mixed of [true, false]) {
+    const m = new Map<string, Failure>(); let at = 0;
+    for (let i = 0; i < 30; i++) addFailure(m, `[TCP] dial A (match Match/) 192.168.1.5:${5000 + (mixed ? i % 3 : Math.floor(i / 10))}${app} --> a.b:443 error: x`, (at += 200));
+    expect([...m.values()][0]).toMatchObject({ count: 3, devices: { '192.168.1.5': 3 } });
+    addFailure(m, `[TCP] dial A (match Match/) 192.168.1.5:5000${app} --> a.b:443 error: x`, at + 10_000); expect([...m.values()][0]!.count).toBe(4);
+  }
+});
+it('remembers a limited number of connections', () => { const m = new Map<string, Failure>(); for (let i = 0; i < 1000; i++) addFailure(m, `[TCP] dial A (match Match/) 1.1.1.1:${i} --> a.b:443 error: x`, 1); expect([...m.values()][0]!.count).toBe(1000); expect([...m.values()][0]!.tries.size).toBeLessThanOrEqual(200); });
 it('repeatKey ignores only the source port', () => {
   expect(repeatKey('[TCP] 1.1.1.1:50 --> a.b:443 x')).toBe(repeatKey('[TCP] 1.1.1.1:51 --> a.b:443 x')); expect(repeatKey('[TCP] 1.1.1.1:50 --> a.b:443')).not.toBe(repeatKey('[TCP] 1.1.1.1:50 --> a.b:80'));
   expect(repeatKey('[TCP] [fd00::1]:50 --> a.b:443')).toBe(repeatKey('[TCP] [fd00::1]:51 --> a.b:443'));
