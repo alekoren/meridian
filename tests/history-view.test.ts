@@ -27,6 +27,15 @@ describe('comparison', () => {
     const hours = [hr(today + 9 * H, 999), hr(today + 10 * H, 30), hr(today + 11 * H, 30), hr(prev + 10 * H, 10), hr(prev + 11 * H, 20), hr(prev + 20 * H, 999)];
     expect(comparePeriods({ days: 1, now, hours, cover })).toEqual({ matched: 2, cur: 60, prev: 30 });
   });
+  it('refuses when a few hours would speak for the whole period', () => {
+    // 30 days kept: of the previous 30 days only the first morning is left.
+    const from = dayStart(now, -30); const cover: CoverRow[] = []; const hours: HourRow[] = [];
+    for (let h = from; h < now; h += H) { cover.push(cv(h)); hours.push(hr(h, h >= today ? 30 : 10)); }
+    expect(comparePeriods({ days: 30, now, hours, cover })).toBeNull();
+    // Open two hours a day in both periods: few hours, but all of them comparable.
+    const some = (d: number) => [9, 10].map((h) => dayStart(now, d) + h * H); const all = Array.from({ length: 60 }, (_, i) => some(i - 59)).flat();
+    expect(comparePeriods({ days: 30, now, hours: all.map((h) => hr(h, 5)), cover: all.map((h) => cv(h)) })?.matched).toBe(60);
+  });
   it('refuses when the previous period was not watched', () => { expect(comparePeriods({ days: 1, now, hours: [hr(today, 5)], cover: [cv(today), cv(today + H)] })).toBeNull(); });
 });
 it('ranking and CSV', () => {

@@ -32,13 +32,15 @@ const FULL = 3000;
 export function comparePeriods(o: { days: number; now: number; hours: HourRow[]; cover: CoverRow[]; device?: (ip: string) => boolean }): { matched: number; cur: number; prev: number } | null {
   const secs = new Map(o.cover.map((c) => [c.hour, c.secs])); const sums = new Map<number, number>();
   for (const h of o.hours) if (!o.device || o.device(h.device)) sums.set(h.hour, (sums.get(h.hour) ?? 0) + h.up + h.down);
-  let matched = 0; let cur = 0; let prev = 0; const stop = hourStart(o.now);
+  let watchedNow = 0; let matched = 0; let cur = 0; let prev = 0; const stop = hourStart(o.now);
   for (let t = rangeStart(o.days, o.now); t < stop; t += 3600e3) {
     const d = new Date(t); const p = new Date(d.getFullYear(), d.getMonth(), d.getDate() - o.days, d.getHours(), d.getMinutes()).getTime();
-    if ((secs.get(t) ?? 0) < FULL || (secs.get(p) ?? 0) < FULL) continue;
+    if ((secs.get(t) ?? 0) < FULL) continue;
+    watchedNow++; if ((secs.get(p) ?? 0) < FULL) continue;
     matched++; cur += sums.get(t) ?? 0; prev += sums.get(p) ?? 0;
   }
-  return matched >= 2 && prev > 0 ? { matched, cur, prev } : null;
+  // With 30 days kept, almost the whole previous month is already deleted: a few hours must not speak for all of it.
+  return matched >= 2 && matched * 2 >= watchedNow && prev > 0 ? { matched, cur, prev } : null;
 }
 
 /** Finished days no longer change: a refresh reads only today and replaces that part. */
