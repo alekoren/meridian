@@ -4,14 +4,14 @@ import { useDeviceName, useFilter } from '@/app/hooks';
 import { href } from '@/app/router';
 import { common, useM } from '@/i18n';
 import { ago, dateTime } from '@/lib/format';
-import type { Failure } from '@/stores/logParse';
+import { deviceIp, type Failure } from '@/stores/logParse';
 import { clearFailures, useFailures, useLogs } from '@/stores/logs';
 import { useProxies } from '@/stores/proxies';
 import { Button, Empty, IconButton, SearchField, Segmented } from '@/ui';
 import { VirtualList } from '@/ui/VirtualList';
 import { causeMsgs, m } from './words';
 
-const devs = (f: Failure) => Object.entries(f.devices).sort((a, b) => b[1] - a[1]).map(([d]) => (/^127\.|^::1$/.test(d) ? '' : d));
+const devs = (f: Failure) => Object.entries(f.devices).sort((a, b) => b[1] - a[1]).map(([d]) => deviceIp(d));
 const Row = memo(function Row({ f }: { f: Failure }) {
   const t = useM(m); const causes = useM(causeMsgs); const name = useDeviceName(); const [raw, setRaw] = useState(false); const d = devs(f); const names = [...new Set(d.map(name))]; const known = useProxies((s) => s.groups.includes(f.group));
   return (

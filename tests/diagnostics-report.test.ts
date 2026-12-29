@@ -38,6 +38,20 @@ describe('report redaction', () => {
   it('leaves ordinary error text readable', () => { expect(make().text('dial tcp: i/o timeout, connection refused by peer')).toBe('dial tcp: i/o timeout, connection refused by peer'); });
   it('copes with 1500 node names', () => { const n = Array.from({ length: 1500 }, (_, i) => `Node (${i}) x`); const t = performance.now(); expect(make(n).text(n.join('\n'))).not.toContain('Node'); expect(performance.now() - t).toBeLessThan(1500); });
 });
+describe('names inside other names', () => {
+  const make2 = () => { const r = make(['Acme Oslo gold 07'], ['Oslo', 'gold']); r.subscriptions(['Acme', 'quartz']); return r; };
+  it('hides the longest one whole', () => { expect(make2().text('proxy Acme Oslo gold 07 not found')).toBe('proxy [узел 1] not found'); });
+  it('hides a site whole when a name is a part of it', () => { expect(make2().rule('DomainKeyword quartzclinic')).toBe('DomainKeyword [сайт 1]'); expect(make2().text('lookup quartzclinic: x; pull my-quartz-clinic.example failed')).toBe('lookup [сайт 1]: x; pull [сайт 2] failed'); });
+  it('hides partly overlapping names', () => { expect(make(['Oslo North', 'North Sea']).text('via Oslo North Sea now')).toBe('via [узел 1] now'); });
+});
+describe('text of unknown names', () => {
+  it('hides home directories', () => { for (const x of ['open /home/petrov/a: denied', 'open /Users/petrov/a: denied', 'open C:\\Users\\petrov\\a: denied']) { const t = make().text(x); expect(t).not.toContain('petrov'); expect(t).toContain('denied'); } });
+  it('hides a node that has left the list and a short subscription', () => { expect(make().text('14:05:33 Acme Oslo gone 09 failed to get the second response from http://t.example: EOF')).toBe('14:05:33 [узел 1] failed to get the second response from [ссылка скрыта] EOF'); expect(make().text('initial proxy provider XY error: EOF')).toBe('initial proxy provider [подписка 1] error: EOF'); });
+  it('hides a quoted subscription line to its end, quickly at any length', () => {
+    expect(make().text('error: port is empty line:vless://x@h.example#Acme Rotterdam 03')).toBe('error: port is empty line:[ссылка скрыта]');
+    const t = performance.now(); expect(make().text(`x line:vless://q ${'a.'.repeat(16000)}`)).toBe('x line:[ссылка скрыта]'); expect(performance.now() - t).toBeLessThan(500);
+  });
+});
 describe('whole report', () => {
   const t: ReportWords = { title: 'R', core: 'core', mode: 'mode', made: 'made', rules: (n, o) => `rules ${n}/${o}`, groups: 'G', subs: 'S', sets: 'RS', failures: () => 'F', errors: 'E', nodes: String, entries: String, none: 'none', noAnswer: 'no answer', ms: 'ms', updated: (s) => s, ruleWord: 'rule' };
   const input = (showSites: boolean): ReportInput => ({
@@ -50,6 +64,10 @@ describe('whole report', () => {
   const build = (s: boolean) => buildReport(input(s), t, make(['🇳🇱 NL-7'], ['s3cr3t', 'Маша phone', '192.168.1.1']));
   it('hides everything that identifies the user, in both modes', () => { for (const s of [false, true]) expect(build(s)).not.toMatch(/Acme|acme|NL-7|192\.168|5\.6\.7|s3cr3t|zzz9|Маша/); });
   it('shows opened sites only when asked', () => { expect(build(false)).not.toContain('clinic'); expect(build(true)).toContain('clinic.example.org ×2'); expect(build(true)).not.toContain('5.6.7.8'); });
+  it('never shows an address the core itself opened, or one with a known name in it', () => {
+    const i = input(true); const [f] = i.failures; i.failures = [{ ...f!, host: 'sub.provider.example', devices: ['mihomo'] }, { ...f!, host: 'mixed.example', devices: ['192.168.1.20', 'mihomo'] }, { ...f!, host: 'nl.AcmeVPN.example' }, f!];
+    const x = buildReport(i, t, make()); expect(x).not.toMatch(/provider|mixed|nl\.|AcmeVPN/); expect(x).toContain('clinic.example.org ×2');
+  });
   it('keeps GLOBAL readable: it is not a node', () => { const i = input(false); i.failures[0]!.group = 'GLOBAL'; expect(buildReport(i, t, make())).toContain('timeout; GLOBAL'); });
   it('keeps what a helper needs', () => { const x = build(false); expect(x).toContain('v1.19.36'); expect(x).toContain('no answer'); expect(x).toContain('youtube'); expect(x).toContain('Main (Selector)'); expect(x.match(/\[устройство 1\]/g)).toHaveLength(2); });
 });

@@ -90,6 +90,12 @@ describe('single rules', () => {
     expect(s({ behavior: 'Classical', payload: ['DOMAIN,a.b', 'DOMAIN-SUFFIX,example.com'] }).r).toBe(true); expect(s({ behavior: 'Classical', payload: ['GEOIP,cn'] }).r).toBeNull(); expect(s({ behavior: 'IPCIDR', payload: ['10.0.0.0/8'] }).r).toBe(false);
   });
 });
+it('an extra field of a set entry is ignored like in the core, but src is not', () => {
+  const go = (e: string) => evalRule('RuleSet', 's', ctx({ sets: new Map([['s', set({ behavior: 'Classical', payload: [e] })]]) })).r;
+  for (const e of ['DOMAIN,www.example.com,Proxy', 'DOMAIN-SUFFIX,example.com,Proxy', 'DOMAIN-KEYWORD,ampl,Proxy', 'DOMAIN-WILDCARD,*.example.com,Proxy', 'NETWORK,tcp,Proxy']) expect(go(e), e).toBe(true);
+  expect(go('NETWORK,udp,Proxy')).toBe(false); expect(go('IP-CIDR,203.0.113.0/24,src')).toBeNull();
+});
+it('does not guess about \\p in a pattern', () => { expect(evalRule('DomainRegex', '^\\p{L}+\\.', ctx()).why).toBe('regex'); expect(evalRule('DomainRegex', '^\\P{L}', ctx()).why).toBe('regex'); });
 describe('walk', () => {
   const map = px({ A: { all: ['n'], now: 'n' }, B: { all: ['n'], now: 'n' }, n: { type: 'Vless' }, DIRECT: { type: 'Direct' }, PASS: { type: 'Pass' }, NoUdp: { type: 'Http', udp: false } });
   it('is exact when everything above was checked', () => { expect(walk(list(r('Domain', 'x.y'), r('DomainSuffix', 'example.com', 'B'), r('Match', '')), ctx(), map)).toMatchObject({ certainty: 'exact', target: 'B', rule: { index: 1 }, doubts: [] }); });
@@ -101,10 +107,15 @@ describe('walk', () => {
     const v = walk(list(r('DomainSuffix', 'com', 'PASS'), r('DomainSuffix', 'com', 'gone'), r('Match', '', 'A')), ctx(), map); expect(v.target).toBe('A'); expect(v.passed).toHaveLength(1);
     expect(walk(list(r('DomainSuffix', 'com', 'NoUdp'), r('Match', '', 'A')), ctx({ network: 'udp' }), map)).toMatchObject({ target: 'A', passed: [{ why: 'udp' }] });
   });
+  it('says nothing certain about a placeholder address: the core applies the rules of the name behind it', () => {
+    const go = (ip: string) => walk(list(r('Domain', 'x.y', 'A'), r('Match', '', 'B')), ctx({ host: '', ips: [ip] }), map).certainty;
+    expect(go('198.18.0.4')).toBe('unknown'); expect(go('fdfe:dcba:9876::4')).toBe('unknown'); expect(go('203.0.113.4')).toBe('exact');
+  });
   it('goes direct when nothing matches', () => { expect(walk(list(r('Domain', 'x.y')), ctx(), map)).toMatchObject({ rule: null, target: 'DIRECT', certainty: 'exact' }); });
   it('handles 10000 rules quickly', () => { const many = Array.from({ length: 10000 }, (_, i) => r(i % 2 ? 'IPCIDR' : 'DomainSuffix', i % 2 ? `10.${i % 250}.0.0/16` : `h${i}.example`, 'A', false, i)); const t = performance.now(); walk([...many, r('Match', '', 'B', false, 10000)], ctx(), map); expect(performance.now() - t).toBeLessThan(500); });
 });
 describe('ruleLine', () => {
+  it('drops the zone of a local address', () => { expect(ruleLine({ host: 'a.b', ip: false, devices: ['fe80::1%br0'], target: 'G' })).toBe('- AND,((SRC-IP-CIDR,fe80::1/128),(DOMAIN,a.b)),G'); });
   it.each([
     [{ host: 'a.example.com', ip: false, target: 'G' }, '- DOMAIN,a.example.com,G'], [{ host: 'a.example.com', ip: false, site: 'example.com', target: 'G' }, '- DOMAIN-SUFFIX,example.com,G'],
     [{ host: '1.2.3.4', ip: true, target: 'G' }, '- IP-CIDR,1.2.3.4/32,G,no-resolve'], [{ host: '2001:db8::1', ip: true, target: 'G' }, '- IP-CIDR6,2001:db8::1/128,G,no-resolve'],

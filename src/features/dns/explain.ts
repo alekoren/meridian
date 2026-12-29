@@ -93,7 +93,7 @@ export function wildcard(p: string, s: string): boolean {
 function regex(p: string, s: string): Tri {
   const src = p.replace(/^\(\?i\)/, '');
   // .NET-only syntax that JavaScript would read differently instead of rejecting
-  if (/\\[AZzGhQE]|\(\?[a-z]*[):]|\(\?>|\[\[:/.test(src.replace(/\(\?:/g, '('))) return dunno('regex');
+  if (/\\[AZzGhQEpP]|\(\?[a-z]*[):]|\(\?>|\[\[:/.test(src.replace(/\(\?:/g, '('))) return dunno('regex');
   try { return tri(new RegExp(src, 'i').test(s)); } catch { return dunno('regex'); }
 }
 function ranges(p: string, n: number): boolean { return p === '*' || p.split(/[/,]/).some((x) => { const [a, b] = x.split('-').map((y) => Number(y.trim())); return b === undefined ? n === a : n >= a! && n <= b; }); }
@@ -131,6 +131,8 @@ function evalText(text: string, c: Ctx, depth: number): Tri {
   // the core prints NOT as "(!(T,p))"
   const i = text.indexOf(','); if (i < 0) return dunno('other');
   let payload = text.slice(i + 1).trim(); const flag = /,\s*no-resolve\s*$/i.test(payload); if (flag) payload = payload.replace(/,\s*no-resolve\s*$/i, '');
+  // A set entry may carry a field that the core ignores for these types: "DOMAIN-SUFFIX,a.b,Proxy".
+  if (/^(domain(suffix|keyword|wildcard)?|network)$/.test(norm(text.slice(0, i).trim()))) payload = payload.replace(/,.*$/s, '');
   return evalRule(text.slice(0, i).trim(), payload, c, flag, depth + 1);
 }
 export function evalRule(type: string, payload: string, c: Ctx, noResolve = false, depth = 0): Tri {
@@ -232,12 +234,13 @@ export function walk(rules: readonly RuleRow[], c: Ctx, map: Record<string, Prox
   const target = hit?.proxy ?? 'DIRECT';
   const differ = doubts.filter((d) => d.rule.proxy !== target || norm(d.rule.type) === 'subrules');
   const catchAll = !hit || norm(hit.type) === 'match';
-  const certainty = rematch ? 'unknown' : !doubts.length || !differ.length ? 'exact' : differ.length <= (catchAll ? 2 : 5) ? 'probable' : 'unknown';
+  // The core turns a placeholder address back into the name and applies the rules for that name.
+  const certainty = rematch || (!c.host && c.ips?.some(isFakeIp)) ? 'unknown' : !doubts.length || !differ.length ? 'exact' : differ.length <= (catchAll ? 2 : 5) ? 'probable' : 'unknown';
   return { certainty, rule: hit, target, doubts, sameTarget: doubts.length > 0 && !differ.length, passed, checked };
 }
 
 /* ---------- ready-to-paste rule ---------- */
-const cidr = (ip: string) => `${ip}/${ip.includes(':') ? 128 : 32}`;
+const cidr = (ip: string) => `${ip.replace(/%.*$/, '')}/${ip.includes(':') ? 128 : 32}`;
 /** One line for the `rules:` list of the config. */
 export function ruleLine(o: { host: string; ip: boolean; site?: string; devices?: string[]; target: string }): string {
   const what = o.ip ? `${o.host.includes(':') ? 'IP-CIDR6' : 'IP-CIDR'},${cidr(o.host)}` : o.site ? `DOMAIN-SUFFIX,${o.site}` : `DOMAIN,${o.host}`;

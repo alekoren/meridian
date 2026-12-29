@@ -8,15 +8,15 @@ import { common, useM } from '@/i18n';
 import { compareIp, isIp, siteOf } from '@/lib/domain';
 import { ago } from '@/lib/format';
 import { type Conn, useConnections } from '@/stores/connections';
-import type { Failure } from '@/stores/logParse';
+import { deviceIp, type Failure } from '@/stores/logParse';
 import { type Route, routesOf, useFailures } from '@/stores/logs';
-import { BUILTIN, chainOf, delayOf, isGroup, useProxies } from '@/stores/proxies';
+import { BUILTIN, chainOf, isGroup, memberReading, testUrlOf, useProxies } from '@/stores/proxies';
 import { loadRules, useRules } from '@/stores/rules';
 import { useSession } from '@/stores/session';
 import { useSettings, useUi } from '@/stores/settings';
 import { Badge, Button, Card, Empty, Latency, Select, Skeleton, TextField } from '@/ui';
 import { copy } from '@/ui/toast';
-import { lookup, parseTarget, ruleLine, type Verdict, walk } from './explain';
+import { isFakeIp, lookup, parseIp, parseTarget, ruleLine, type Verdict, walk } from './explain';
 import { causeMsgs, m, whyMsgs } from './words';
 
 /** Name shown to the user -> its addresses. */
@@ -42,7 +42,7 @@ function useIps(host: string, isAddress: boolean) {
 const Path = ({ names }: { names: string[] }) => <span className="dgn-path">{names.map((n, i) => <span key={i}>{i > 0 && <ArrowRight size={13} aria-hidden />}<span className="wrap-any">{n}</span></span>)}</span>;
 const RuleText = ({ type, payload, index }: { type: string; payload: string; index?: number }) => {
   const names = useM(typeMsgs) as Record<string, string>; const line = configLine({ type, payload, proxy: '' });
-  return <a className="dgn-rule" href={href('rules', { q: line })}>{index != null && <span className="num">№ {index + 1} </span>}{names[type] ?? type}{payload && <> <span className="mono wrap-any">{payload}</span></>}</a>;
+  return <a className="dgn-rule" href={href('rules', { q: line, all: '1' })}>{index != null && <span className="num">№ {index + 1} </span>}{names[type] ?? type}{payload && <> <span className="mono wrap-any">{payload}</span></>}</a>;
 };
 function useGoes() { const t = useM(m); return (target: string) => (isBlock(target) ? t.goesBlock : target === 'DIRECT' ? t.goesDirect : t.goes(target)); }
 
@@ -76,7 +76,10 @@ function Result({ target, network, device, ips: src }: { target: NonNullable<Ret
   // Counters tick on every reload, and that must not repeat the walk through 10 000 rules more often than the list itself changes.
   const verdict = useMemo(() => (mode !== 'rule' || !loaded || !dns.ready ? null : walk(rules, { host: target.ip ? '' : target.host, ips: dns.ips, port: target.port, network, src: srcKey ? srcKey.split(' ') : null, sets: new Map(providers.map((p) => [p.name, p])) }, map)), [mode, loaded, dns.ready, dns.ips, rules, providers, map, target, network, srcKey]);
   const ev = useEvidence(target.host, target.ip, src);
-  const exit = mode === 'global' ? 'GLOBAL' : mode === 'direct' ? 'DIRECT' : ev.logged ? ev.logged.group : ev.exact && ev.conn ? ev.conn.chains.at(-1) ?? 'DIRECT' : verdict?.target;
+  const fake = target.ip && isFakeIp(target.host);
+  // Rules may have changed since that connection. Names from `hosts:` are the exception: the panel cannot see that list, the connection can.
+  const byRules = verdict?.certainty === 'exact' && !(!ev.logged && ev.exact && ev.conn?.metadata.dnsMode === 'hosts');
+  const exit = mode === 'global' ? 'GLOBAL' : mode === 'direct' ? 'DIRECT' : byRules ? verdict.target : ev.logged ? ev.logged.group : ev.exact && ev.conn ? ev.conn.chains.at(-1) ?? 'DIRECT' : verdict?.target;
   return (
     <div className="dgn-result">
       <Card title={t.fact}><Fact ev={ev} host={target.host} /></Card>
@@ -84,11 +87,12 @@ function Result({ target, network, device, ips: src }: { target: NonNullable<Ret
         {mode !== 'rule' ? <p>{mode === 'global' ? t.modeGlobal : t.modeDirect}</p>
           : error && !loaded ? <div className="row"><span className="grow form-error">{t.rulesError}: {error}</span><Button onClick={() => void loadRules()}>{c.retry}</Button></div>
           : !verdict ? <div className="dgn-stack" aria-busy><Skeleton h={22} w="55%" /><Skeleton h={16} w="80%" /></div>
+          : fake ? <div className="dgn-stack"><div className="dgn-verdict"><Badge tone="neutral">{t.unknown}</Badge></div><p>{t.fake}</p></div>
           : <VerdictView v={verdict} goes={goes} />}
         {verdict && !target.ip && !!dns.ips?.length && <p className="form-hint dgn-gap">{t.resolved(dns.ips.slice(0, 4).join(', '))}</p>}
       </Card>
       {exit && !isBlock(exit) && (mode !== 'rule' || ev.exact || verdict?.certainty !== 'unknown') && <Exit name={exit} />}
-      {exit && <SendElsewhere target={target} device={device} ips={src} now={exit} />}
+      {exit && !fake && <SendElsewhere target={target} device={device} ips={src} now={exit} />}
     </div>
   );
 }
@@ -116,11 +120,11 @@ function Fact({ ev, host }: { ev: Evidence; host: string }) {
     <div className="dgn-stack">
       {showFailure && <div className="dgn-fact">
         <p className={failure.blocked ? 'dgn-big' : 'dgn-big is-bad'}>{causes[failure.cause]}</p>
-        <Facts rows={[[t.attempt(ago(failure.last)), Object.keys(failure.devices).map((d) => name(/^127\.|^::1$/.test(d) ? '' : d)).slice(0, 3).join(', ')], [t.byRule, failure.rule ? <RuleText type={failure.rule} payload={failure.payload} /> : t.noRule], [t.through, <Path key="p" names={[failure.group]} />]]} />
+        <Facts rows={[[t.attempt(ago(failure.last)), Object.keys(failure.devices).map((d) => name(deviceIp(d))).slice(0, 3).join(', ')], [t.byRule, failure.rule ? <RuleText type={failure.rule} payload={failure.payload} /> : t.noRule], [t.through, <Path key="p" names={[failure.group]} />]]} />
       </div>}
       {logged && <div className="dgn-fact">
         <p className="dgn-big">{goes(logged.node === 'DIRECT' ? 'DIRECT' : logged.group)}</p>
-        <Facts rows={[[t.byRule, logged.rule ? <RuleText type={logged.rule} payload={logged.payload} /> : t.noRule], [t.through, <Path key="p" names={[...new Set([logged.group, logged.node])]} />], [t.device, `${name(/^127\.|^::1$/.test(logged.src) ? '' : logged.src)}, ${t.request(ago(logged.at))}`]]} />
+        <Facts rows={[[t.byRule, logged.rule ? <RuleText type={logged.rule} payload={logged.payload} /> : t.noRule], [t.through, <Path key="p" names={[...new Set([logged.group, logged.node])]} />], [t.device, `${name(deviceIp(logged.src))}, ${t.request(ago(logged.at))}`]]} />
       </div>}
       {conn && <div className="dgn-fact">
         {!ev.exact && <p className="muted wrap-any">{t.sameSite(conn.target)}</p>}
@@ -151,10 +155,10 @@ function VerdictView({ v, goes }: { v: Verdict; goes: (t: string) => string }) {
   );
 }
 function Exit({ name }: { name: string }) {
-  const t = useM(m); const map = useProxies((s) => s.map); const chain = chainOf(map, name); const balance = map[chain.at(-1)!]?.type === 'LoadBalance';
+  const t = useM(m); const map = useProxies((s) => s.map); const nodes = useProxies((s) => s.nodes); const index = useProxies((s) => s.index); const chain = chainOf(map, name); const balance = map[chain.at(-1)!]?.type === 'LoadBalance';
   return (
     <Card title={t.exit}>
-      <ol className="dgn-chain">{chain.map((n, i) => <li key={n}>{isGroup(map[n]) ? <a className="grow wrap-any" href={href('proxies', { group: n })}>{n}</a> : <span className="grow wrap-any">{n === 'DIRECT' ? t.direct : n}</span>}{i === chain.length - 1 && !balance && !BUILTIN.has(n) && <Latency ms={delayOf(map, n, map[chain[i - 1] ?? ''])} />}</li>)}</ol>
+      <ol className="dgn-chain">{chain.map((n, i) => <li key={n}>{isGroup(map[n]) ? <a className="grow wrap-any" href={href('proxies', { group: n })}>{n}</a> : <span className="grow wrap-any">{n === 'DIRECT' ? t.direct : n}</span>}{i === chain.length - 1 && !balance && !BUILTIN.has(n) && <Latency ms={memberReading({ nodes, index }, chain[i - 1] ?? n, testUrlOf(map[chain[i - 1] ?? ''])).ms} />}</li>)}</ol>
       {balance && <p className="form-hint dgn-gap">{t.balance}</p>}
     </Card>
   );
@@ -162,14 +166,14 @@ function Exit({ name }: { name: string }) {
 function SendElsewhere({ target, device, ips, now }: { target: { host: string; ip: boolean }; device: string; ips: string[] | null; now: string }) {
   const t = useM(m); const groups = useProxies((s) => s.groups); const site = target.ip ? '' : siteOf(target.host);
   const options = [...groups.filter((g) => g !== 'GLOBAL' && !g.includes(',')), 'DIRECT', 'REJECT']; const [to, setTo] = useState(''); const [whole, setWhole] = useState(true); const [own, setOwn] = useState(false);
-  const pick = to || options.find((o) => o !== now)!; const line = ruleLine({ host: target.host, ip: target.ip, site: whole ? site : undefined, devices: own && ips ? ips : undefined, target: pick });
+  const pick = to || options.find((o) => o !== now)!; const line = ruleLine({ host: target.host, ip: target.ip, site: whole ? site : undefined, devices: own && ips?.every(parseIp) ? ips : undefined, target: pick });
   return (
     <Card title={t.send}>
       <div className="dgn-form dgn-send">
         {!target.ip && <div className="form-field"><span className="dgn-label">{t.scope}</span><Select label={t.scope} value={whole ? '1' : '0'} onChange={(v) => setWhole(v === '1')} options={[{ value: '1', label: `${t.whole}: ${site}` }, { value: '0', label: `${t.only}: ${target.host}` }]} /></div>}
         <div className="form-field"><span className="dgn-label">{t.to}</span><Select label={t.to} value={pick} onChange={setTo} options={options.map((o) => ({ value: o, label: o === 'DIRECT' ? t.direct : o === 'REJECT' ? t.block : o }))} /></div>
       </div>
-      {device && ips && <label className="dgn-check"><input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} />{t.onlyDevice(device)}</label>}
+      {device && ips?.every(parseIp) && <label className="dgn-check"><input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} />{t.onlyDevice(device)}</label>}
       <pre className="dgn-code mono">{line}</pre>
       <div className="dgn-foot"><p className="form-hint grow">{t.ruleHint}</p><Button icon={Copy} onClick={() => void copy(line)}>{t.copyRule}</Button></div>
     </Card>
