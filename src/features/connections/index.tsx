@@ -7,7 +7,7 @@ import { common, useM } from '@/i18n';
 import { api } from '@/api/client';
 import { compareIp } from '@/lib/domain';
 import { bytes, downloadFile, duration, int, speed } from '@/lib/format';
-import { clearClosed, closeConnections, type Conn, setPaused, useConnections } from '@/stores/connections';
+import { clearClosed, closeConnections, type Conn, openNow, setPaused, useConnections } from '@/stores/connections';
 import { useProxies } from '@/stores/proxies';
 import { useSettings, useUi } from '@/stores/settings';
 import { Button, cx, Empty, IconButton, Menu, PageHeader, SearchField, Segmented, Select, Sheet, Skeleton, Toolbar } from '@/ui';
@@ -84,7 +84,7 @@ export default function Page() {
     if (r.failed) toast(t.closeFail(r.done, r.failed, r.error), 'bad'); else toast(t.closedN(r.done), 'good');
   };
   const closeAll = async () => {
-    const n = useConnections.getState().active.length;
+    const n = openNow(); // on pause the list is older than what is about to close
     if (!(await ask(t.closeAllQ, t.closeAllBody(n, filtered), t.closeAll(n)))) return;
     setBusy(true); try { await api.closeAllConnections(); toast(t.closedAll, 'good'); } catch (e) { toast(t.failed(e instanceof Error ? e.message : String(e)), 'bad'); } setBusy(false);
   };
@@ -129,10 +129,11 @@ export default function Page() {
   const presets = [...(isClosed ? [{ value: 'closedAt-', label: t.sortClosed }] : [{ value: 'age', label: t.sortNew }, { value: 'age-', label: t.sortOld }, { value: 'downSpeed-', label: t.sortDown }, { value: 'upSpeed-', label: t.sortUp }]), { value: 'download-', label: t.sortTraffic }, { value: 'target', label: t.sortTarget }];
 
   const label4 = (g: Group) => (by === 'device' ? g.label : by === 'node' ? viaLabel(g.key) || '–' : by === 'rule' ? g.key.replace(',', ' ') || t.noRule : g.label);
+  // Connections without a rule or a path have no filter of their own: an empty one would show everything.
   const narrow = (g: Group) => { const first = g.conns[0]!; return by === 'device' ? { device: deviceParam(first.device) } : by === 'site' ? { host: g.key } : by === 'node' ? { via: g.key } : { rule: g.key }; };
   const toggle = useCallback((k: string) => { touch(); setOpenGroups((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n; }); }, [touch]);
   const row = (x: Item): ReactNode => {
-    if (x.g) { const g = x.g; return <GroupRow phone={phone} g={g} label={label4(g)} open={openGroups.has(g.key)} closed={isClosed} onToggle={toggle} menu={<Menu label={t.menuGroup} trigger={(p) => <IconButton icon={EllipsisVertical} label={`${t.menuGroup}: ${label4(g)}`} {...p} />} items={[{ label: t.showOnly, icon: ListFilter, onSelect: () => set({ ...narrow(g), group: undefined }) }, canWrite && !isClosed && g.count > 0 && { label: t.closeShown(g.count), icon: X, danger: true, onSelect: () => void closeList(g.conns) }]} />} />; }
+    if (x.g) { const g = x.g; return <GroupRow phone={phone} g={g} label={label4(g)} open={openGroups.has(g.key)} closed={isClosed} onToggle={toggle} menu={<Menu label={t.menuGroup} trigger={(p) => <IconButton icon={EllipsisVertical} label={`${t.menuGroup}: ${label4(g)}`} {...p} />} items={[(by === 'device' || g.key !== '') && { label: t.showOnly, icon: ListFilter, onSelect: () => set({ ...narrow(g), group: undefined }) }, canWrite && !isClosed && g.count > 0 && { label: t.closeShown(g.count), icon: X, danger: true, onSelect: () => void closeList(g.conns) }]} />} />; }
     const c = x.c; const idle = isClosed ? 0 : idleFor(c, now); const life = (c.closedAt ?? now) - c.startMs;
     const p = { c, t, name: nameOf(c.device), age: age(life), quiet: idle >= IDLE_MS ? t.quiet(duration(Math.floor(idle / 60_000) * 60_000)) : '', long: life >= LONG_MS, dim: !isClosed && !!c.closedAt, onOpen: open };
     return phone ? <PhoneRow {...p} closed={isClosed} /> : <TableRow {...p} cols={cols} tpl={tpl} onClose={canWrite ? closeOne : undefined} />;

@@ -3,7 +3,7 @@ import { api, ApiError } from '@/api/client';
 import type { Connection } from '@/api/types';
 import { compileFilter } from '@/app/hooks';
 import { connsToCsv, groupConns, haystack, holdOrder, matcher, rawConn, rulePayloadFor, sortConns, yamlRule } from '@/features/connections/model';
-import { closeConnections, type Conn, exitOf, ingest, resetConnectionsForTest, setPaused, useConnections } from '@/stores/connections';
+import { closeConnections, type Conn, exitOf, ingest, resetConnectionsForTest, openNow, setPaused, useConnections } from '@/stores/connections';
 import { deviceStats, speedSeries } from '@/stores/deviceStats';
 
 const raw = (id: string, o: Partial<Connection> & { m?: Partial<Connection['metadata']> } = {}): Connection => {
@@ -34,6 +34,7 @@ describe('ingest', () => {
     ingest(snap(raw('1')), 1000); setPaused(true); const { active, closed } = S();
     ingest(snap(raw('2')), 2000);
     expect(S().active).toBe(active); expect(S().closed).toBe(closed); expect(S()).toMatchObject({ behind: 2, behindOpened: 1, at: 1000 });
+    ingest(snap(raw('2'), raw('3'))); expect(S().active).toHaveLength(1); expect(openNow()).toBe(2);
     setPaused(false);
     expect(S().active[0]!.id).toBe('2'); expect(S().closed[0]!.id).toBe('1');
   });
@@ -107,6 +108,8 @@ describe('export and rules', () => {
   it('builds payloads', () => {
     const c = one({ host: 'CDN.Shop.co.uk', destinationIP: '::ffff:203.0.113.7', process: 'curl' });
     expect((['DOMAIN', 'DOMAIN-SUFFIX', 'IP-CIDR', 'SRC-IP-CIDR', 'PROCESS-NAME'] as const).map((k) => rulePayloadFor(c, k))).toEqual(['cdn.shop.co.uk', 'shop.co.uk', '203.0.113.7/32', '192.168.1.20/32', 'curl']);
+    // The core splits rules at commas: such a line would make it refuse the config.
+    ingest(snap(raw('1', { m: { process: 'My, App.exe' } }))); expect(rulePayloadFor(S().active[0]!, 'PROCESS-NAME')).toBe('');
     expect(rulePayloadFor(one({ host: '', destinationIP: '2001:db8::1' }), 'IP-CIDR')).toBe('2001:db8::1/128');
     expect(rulePayloadFor(one({ destinationIP: '198.18.0.9' }), 'IP-CIDR')).toBe('');
     expect(rulePayloadFor(one({ host: '1.2.3.4' }), 'DOMAIN')).toBe('');

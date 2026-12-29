@@ -42,6 +42,13 @@ describe('rule meaning', () => {
     for (const r of [rule('DomainSuffix', 'plan', 'DIRECT'), rule('IPCIDR', '8.8.8.0/24', 'DIRECT'), rule('IPCIDR', '192.168.0.0/16', 'P'), rule('RuleSet', 'planets', 'DIRECT')]) expect(risk(r)).toBeNull();
   });
   it('writes rules as the config does', () => { expect(configLine(rule('IPCIDR', '1.1.1.0/24', 'P'))).toBe('IP-CIDR,1.1.1.0/24,P'); expect(configLine(rule('Match', '', 'P'))).toBe('MATCH,P'); expect(configLine(rule('SubRules', '(NETWORK,tcp)', 'sub'))).toBe('SUB-RULE,(NETWORK,tcp),sub'); });
+  it('writes logic rules so that the core can read them back', () => {
+    const line = (type: string, payload: string) => configLine(rule(type, payload, 'P'));
+    expect(line('AND', '((RuleSet,ads) && (Network,tcp))')).toBe('AND,((RULE-SET,ads),(NETWORK,tcp)),P');
+    expect(line('NOT', '(!(DomainSuffix,x.example))')).toBe('NOT,((DOMAIN-SUFFIX,x.example)),P');
+    expect(line('AND', '((NOT,(!(SrcIPCIDR,10.0.0.0/8))) && (OR,((Network,udp) || (IPCIDR,1.1.1.0/24))))')).toBe('AND,((NOT,((SRC-IP-CIDR,10.0.0.0/8))),(OR,((NETWORK,udp),(IP-CIDR,1.1.1.0/24)))),P');
+    expect(line('OR', '((ProcessNameRegex,(?i)foo.*(bar|baz)) || (DstPort,1-5))')).toBe('OR,((PROCESS-NAME-REGEX,(?i)foo.*(bar|baz)),(DST-PORT,1-5)),P');
+  });
   it('does not call a rule unused when the core has no counters', () => { expect(neverHit({ type: 'Match', payload: '', proxy: 'P', size: -1 } as Rule)).toBe(false); expect(neverHit(rule('Match', '', 'P'))).toBe(true); });
 });
 describe('DNS questions', () => {
