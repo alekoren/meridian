@@ -290,6 +290,7 @@ await test('rules: counters move, disabling diverts traffic', async () => {
   assert.ok(!(await get('/connections')).connections.some((c) => c.rulePayload === 'streaming'))
   assert.equal((await get('/rules')).rules[target.index].extra.hitCount, off.hitCount)
   await call('PATCH', '/rules/disable', 204, { body: { [target.index]: false } })
+  await call('PATCH', '/rules/disable', 204, { body: 'null' })
   await call('PATCH', '/rules/disable', 400, { body: { a: true } })
   await call('PATCH', '/rules/disable', 400, { body: { 1: 'yes' } })
 })
@@ -307,7 +308,7 @@ await test('rule providers', async () => {
 
 await test('PATCH /configs', async () => {
   await get('/configs', 'Configs')
-  await call('PATCH', '/configs', 204, { body: { mode: 'Global', 'log-level': 'debug', 'allow-lan': false, unknown: 1 } })
+  await call('PATCH', '/configs', 204, { body: { mode: 'Global', 'log-level': 'DEBUG', 'find-process-mode': 'Off', 'allow-lan': false, unknown: 1 } })
   let c = await config()
   assert.deepEqual([c.mode, c['log-level'], c['allow-lan'], c.unknown], ['global', 'debug', false, undefined])
   await call('DELETE', '/connections', 204)

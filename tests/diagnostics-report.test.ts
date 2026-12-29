@@ -21,6 +21,20 @@ describe('report redaction', () => {
     const t = make().text('password: hunter2 Authorization: Bearer abc.def uuid=1 6ba7b810-9dad-11d1-80b4-00c04fd430c8 me@mail.example AAAAB3NzaC1yc2EAAAADAQABAAABgQC7');
     expect(t).not.toMatch(/hunter2|abc\.def|6ba7b810|me@|AAAAB3/);
   });
+  it('removes sites and people from rule text in every spelling', () => {
+    for (const x of ['DomainKeyword mybank', 'DomainRegex ^(.*\\.)?mybank\\.com$', 'DomainWildcard *.mybank.*', 'AND ((Network,tcp) && (DomainKeyword,mybank))', 'NOT (!(DomainRegex,^(a|mybank)$))', 'InUser mybank', 'ProcessPath /home/mybank/app']) expect(make().rule(x)).not.toContain('mybank');
+    const t = make().text('[TCP] dial Main (match DomainKeyword/mybank) x error: refused; match DomainKeyword(mybank) using Main[DIRECT]; rules[3] [DOMAIN-KEYWORD,mybank,Nope] error: proxy [Nope] not found');
+    expect(t).not.toContain('mybank'); expect(t).toContain('error: refused'); expect(t).toContain('using Main[DIRECT]'); expect(t).toContain('proxy [Nope] not found');
+    expect(make().rule('RuleSet youtube')).toBe('RuleSet youtube'); expect(make().rule('AND ((Network,tcp) && (DstPort,443))')).toBe('AND ((Network,tcp) && (DstPort,443))'); expect(make().rule('Match')).toBe('Match');
+  });
+  it('removes whole links: IPv6 hosts, brackets and quotes inside', () => {
+    for (const x of ['https://[2001:db8::1]:443/sub/abcdef', 'Get "https://sub.example/a(1)b/abcdef?x=1": EOF', 'https://sub.example/a(1)/abcdef', 'https://DE.example/abcdef']) { const t = make(['DE']).text(x); expect(t).not.toMatch(/abcdef|sub\.|2001/); expect(t).toContain('[ссылка скрыта]'); }
+    expect(make().text('Get "https://sub.example/x": EOF')).toBe('Get "[ссылка скрыта]": EOF');
+  });
+  it('removes an address before a full stop and short LAN names', () => {
+    expect(make().text('no route to 192.168.1.1.')).toBe('no route to [адрес 1].');
+    const t = make().text('192.168.1.20:5000 --> nas:445 error: dial tcp nas:445: lookup nas: no such host; lookup nas on 127.0.0.11:53'); expect(t).not.toContain('nas'); expect(t).toContain('no such host');
+  });
   it('leaves ordinary error text readable', () => { expect(make().text('dial tcp: i/o timeout, connection refused by peer')).toBe('dial tcp: i/o timeout, connection refused by peer'); });
   it('copes with 1500 node names', () => { const n = Array.from({ length: 1500 }, (_, i) => `Node (${i}) x`); const t = performance.now(); expect(make(n).text(n.join('\n'))).not.toContain('Node'); expect(performance.now() - t).toBeLessThan(1500); });
 });
@@ -36,5 +50,6 @@ describe('whole report', () => {
   const build = (s: boolean) => buildReport(input(s), t, make(['🇳🇱 NL-7'], ['s3cr3t', 'Маша phone', '192.168.1.1']));
   it('hides everything that identifies the user, in both modes', () => { for (const s of [false, true]) expect(build(s)).not.toMatch(/Acme|acme|NL-7|192\.168|5\.6\.7|s3cr3t|zzz9|Маша/); });
   it('shows opened sites only when asked', () => { expect(build(false)).not.toContain('clinic'); expect(build(true)).toContain('clinic.example.org ×2'); expect(build(true)).not.toContain('5.6.7.8'); });
+  it('keeps GLOBAL readable: it is not a node', () => { const i = input(false); i.failures[0]!.group = 'GLOBAL'; expect(buildReport(i, t, make())).toContain('timeout; GLOBAL'); });
   it('keeps what a helper needs', () => { const x = build(false); expect(x).toContain('v1.19.36'); expect(x).toContain('no answer'); expect(x).toContain('youtube'); expect(x).toContain('Main (Selector)'); expect(x.match(/\[устройство 1\]/g)).toHaveLength(2); });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Proxy, RuleProvider } from '@/api/types';
-import { type Ctx, evalRule, inCidr, isFakeIp, parseIp, parseTarget, ruleLine, splitLogic, walk, wildcard } from '@/features/dns/explain';
+import { type Ctx, evalRule, inCidr, isFakeIp, lookup, parseIp, parseTarget, ruleLine, splitLogic, walk, wildcard } from '@/features/dns/explain';
 import type { RuleRow } from '@/stores/rules';
 
 const ctx = (o: Partial<Ctx> = {}): Ctx => ({ host: 'www.example.com', ips: ['203.0.113.9'], port: 443, network: 'tcp', src: null, sets: new Map(), ...o });
@@ -29,7 +29,31 @@ describe('parseTarget', () => {
   ])('%s', (i, host, ip, port) => { expect(parseTarget(i)).toMatchObject({ host, ip, port }); });
   it('rejects text', () => { for (const x of ['', '  ', 'не открывается сайт', 'https://', '999.1.1.1', '12345']) expect(parseTarget(x)).toBeNull(); });
 });
+describe('lookup', () => {
+  it('an empty answer is doubt, not a miss: names from hosts: are unknown to /dns/query', async () => {
+    const ips = await lookup(async () => []); expect(ips).toBeNull(); expect(evalRule('IPCIDR', '192.168.1.0/24', ctx({ ips })).why).toBe('dns');
+    expect(await lookup(async (t) => (t === 'AAAA' ? ['2001:db8::1'] : []))).toEqual(['2001:db8::1']); expect(await lookup(async () => { throw new Error('x'); })).toBeNull();
+  });
+});
 describe('single rules', () => {
+  // Every answer below was compared with the hit counters of mihomo 1.19.36.
+  it('GEOIP private is wider than the LAN', () => {
+    for (const ip of ['100.64.3.4', '198.18.0.7', '240.0.0.1', '192.0.2.1', '64:ff9b::1']) { const c = ctx({ host: '', ips: [ip], src: [ip] }); expect(evalRule('GeoIP', 'private', c).why).toBe('geoip'); expect(evalRule('SrcGeoIP', 'private', c).why).toBe('geoip'); expect(evalRule('GeoIP', 'lan', c).r).toBe(false); }
+    expect(evalRule('GeoIP', 'private', ctx({ host: '', ips: ['192.168.1.1'] })).r).toBe(true); expect(evalRule('GeoIP', 'private', ctx({ host: '', ips: ['8.8.8.8'] })).r).toBe(false);
+  });
+  it('a set of own devices may be compared with the source', () => {
+    const go = (behavior: string, payload: string[], o: Partial<Ctx>) => evalRule('RuleSet', 's', ctx({ sets: new Map([['s', set({ behavior, payload })]]), ...o }));
+    for (const [b, p] of [['IPCIDR', ['192.168.1.5/32']], ['Classical', ['IP-CIDR,192.168.1.5/32,no-resolve']]] as const) {
+      expect(go(b, [...p], { src: ['192.168.1.5'] })).toEqual({ r: null, why: 'swap' }); expect(go(b, [...p], { src: ['192.168.1.6'] }).r).toBe(false); expect(go(b, [...p], {}).why).toBe('swap');
+      expect(go(b, [...p], { host: '', ips: ['192.168.1.5'], src: ['192.168.1.6'] }).why).toBe('swap');
+    }
+    expect(go('IPCIDR', ['10.0.0.0/8', '192.168.0.0/16', 'fc00::/7'], { src: ['192.168.1.5'] }).r).toBe(false); expect(go('IPCIDR', ['198.51.100.0/24'], {}).r).toBe(false);
+  });
+  it('domain set entries with a prefix and a label mask', () => {
+    const go = (e: string, host: string) => evalRule('RuleSet', 's', ctx({ host, sets: new Map([['s', set({ payload: [e] })]]) })).r;
+    expect(go('+.*.mix.example', 'k.mix.example')).toBe(true); expect(go('+.*.mix.example', 'z.k.mix.example')).toBe(true); expect(go('+.*.mix.example', 'mix.example')).toBe(false);
+    expect(go('.dot.example', 'dot.example')).toBe(false); expect(go('.dot.example', 'a.b.dot.example')).toBe(true); expect(go('*.star.example', 'a.b.star.example')).toBe(false);
+  });
   it('domains', () => {
     expect(evalRule('Domain', 'example.com', ctx()).r).toBe(false); expect(evalRule('DomainSuffix', 'example.com', ctx()).r).toBe(true); expect(evalRule('DomainSuffix', 'ample.com', ctx()).r).toBe(false);
     expect(evalRule('DomainKeyword', 'AMPL', ctx()).r).toBe(true); expect(evalRule('DomainRegex', '^www\\..*\\.com$', ctx()).r).toBe(true); expect(evalRule('DomainRegex', '(?i)^WWW', ctx()).r).toBe(true);
@@ -56,6 +80,7 @@ describe('single rules', () => {
     expect(evalRule('OR', '((RuleSet,x) || (DstPort,443))', ctx()).r).toBe(true); expect(evalRule('OR', '((RuleSet,x) || (DstPort,1))', ctx()).r).toBeNull();
     expect(evalRule('NOT', '(!(DomainSuffix,example.com))', ctx()).r).toBe(false); expect(evalRule('NOT', '((DOMAIN,x.y))', ctx()).r).toBe(true); expect(evalRule('NOT', '(!(GeoIP,cn))', ctx()).r).toBeNull();
     expect(evalRule('AND', '((OR,((DstPort,1) || (DstPort,443))) && (Network,tcp))', ctx()).r).toBe(true);
+    expect(evalRule('SubRules', '(OR,((NETWORK,udp),(DST-PORT,1)))', ctx()).r).toBe(false); expect(evalRule('SubRules', '(OR,((NETWORK,udp),(DST-PORT,443)))', ctx()).why).toBe('sub');
     expect(evalRule('SubRules', '(NETWORK,tcp)', ctx()).why).toBe('sub'); expect(evalRule('SubRules', '(NETWORK,udp)', ctx()).r).toBe(false);
   });
   it('rule sets: inline contents are checked, others are not', () => {

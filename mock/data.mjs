@@ -311,15 +311,17 @@ const isPort = (v) => Number.isInteger(v)
 const isBool = (v) => typeof v === 'boolean'
 const isStr = (v) => typeof v === 'string'
 const isCidrs = (v) => Array.isArray(v) && v.every((x) => isStr(x) && x.includes('/'))
+// The core reads these in any letter case.
+const ENUMS = ['mode', 'log-level', 'find-process-mode']
 const PATCH_FIELDS = {
   ...Object.fromEntries(PORT_KEYS.map((k) => [k, isPort])),
   'ss-config': isStr, 'vmess-config': isStr,
   'allow-lan': isBool, 'bind-address': isStr,
   'skip-auth-prefixes': isCidrs, 'lan-allowed-ips': isCidrs, 'lan-disallowed-ips': isCidrs,
   mode: (v) => isStr(v) && ['rule', 'global', 'direct'].includes(v.toLowerCase()),
-  'log-level': (v) => LEVELS.includes(v),
+  'log-level': (v) => isStr(v) && LEVELS.includes(v.toLowerCase()),
   ipv6: isBool, sniffing: isBool, 'tcp-concurrent': isBool,
-  'find-process-mode': (v) => ['strict', 'always', 'off'].includes(v),
+  'find-process-mode': (v) => isStr(v) && ['strict', 'always', 'off'].includes(v.toLowerCase()),
   'interface-name': isStr,
 }
 const TUN_READONLY = ['inet4-address', 'exclude-src-port', 'exclude-src-port-range', 'exclude-dst-port', 'exclude-dst-port-range', 'disable-icmp-forwarding']
@@ -863,7 +865,7 @@ export function createMockCore(options = {}) {
       if (isSection(key) && !isValidSection(value, configs[key])) return badRequest()
     }
     for (const [key, value] of entries) {
-      if (key === 'mode') configs.mode = value.toLowerCase()
+      if (ENUMS.includes(key)) configs[key] = value.toLowerCase()
       else if (PATCH_FIELDS[key]) configs[key] = value
       else if (isSection(key)) {
         const writable = Object.entries(value).filter(([k, v]) => v !== null && !(key === 'tun' && TUN_READONLY.includes(k)))
@@ -899,7 +901,7 @@ export function createMockCore(options = {}) {
     for (const [k, v] of Object.entries(yaml.value)) {
       if (!Object.hasOwn(next, k) || isObject(next[k])) continue
       if (PATCH_FIELDS[k] && !PATCH_FIELDS[k](v)) return { error: `yaml: unmarshal errors:\n  invalid value for ${k}: ${v}` }
-      next[k] = v
+      next[k] = ENUMS.includes(k) ? v.toLowerCase() : v
     }
     return { next }
   }
@@ -1129,6 +1131,7 @@ export function createMockCore(options = {}) {
 
   function disableRules(body) {
     const { value, error } = parseBody(body)
+    if (!error && value === null) return noContent()
     if (error || !isObject(value) || !Object.entries(value).every(([k, v]) => /^-?\d+$/.test(k) && isBool(v))) return badRequest()
     for (const [k, v] of Object.entries(value)) if (rules[Number(k)]) rules[Number(k)].extra.disabled = v
     return noContent()

@@ -36,8 +36,19 @@ function inSuffix(ip: Ip, p: string): boolean | null {
 }
 const LAN = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '224.0.0.0/4', '0.0.0.0/32', 'fc00::/7', 'fe80::/10', '::1/128', '::/128', 'ff00::/8'];
 export const isLan = (s: string) => { const ip = parseIp(s); return !!ip && LAN.some((c) => inCidr(ip, c)); };
+/** GEOIP,private is a database category wider than LAN: carrier NAT, test networks, reserved ranges. */
+const SPECIAL = ['0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24', '192.31.196.0/24', '192.52.193.0/24', '192.88.99.0/24', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '240.0.0.0/4', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001::/23', '2001:db8::/32', '2620:4f:8000::/48', '3fff::/20', '5f00::/16'];
+const special = (s: string) => { const ip = parseIp(s); return !!ip && SPECIAL.some((c) => inCidr(ip, c)); };
 /** Default fake-ip pools of the core. */
 export const isFakeIp = (s: string) => { const ip = parseIp(s); return !!ip && ['198.18.0.0/15', 'fdfe:dcba:9876::/48'].some((c) => inCidr(ip, c)); };
+
+/**
+ * Destination addresses of a name, A first. An empty answer is null, not "no address": /dns/query does not
+ * look into `hosts:`, but real connections do.
+ */
+export async function lookup(ask: (type: 'A' | 'AAAA', code: number) => Promise<string[]>): Promise<string[] | null> {
+  try { let ips = await ask('A', 1); if (!ips.length) ips = await ask('AAAA', 28); return ips.length ? ips : null; } catch { return null; }
+}
 
 /* ---------- user input ---------- */
 export interface Target { host: string; ip: boolean; port: number; portGiven: boolean }
@@ -59,7 +70,7 @@ export function parseTarget(input: string): Target | null {
 }
 
 /* ---------- rule evaluation ---------- */
-export type Why = 'list' | 'geosite' | 'geoip' | 'asn' | 'sub' | 'device' | 'dns' | 'noresolve' | 'mixed' | 'inbound' | 'regex' | 'other';
+export type Why = 'list' | 'geosite' | 'geoip' | 'asn' | 'sub' | 'device' | 'dns' | 'noresolve' | 'mixed' | 'inbound' | 'regex' | 'swap' | 'other';
 export interface Tri { r: boolean | null; why?: Why }
 export interface Ctx {
   /** '' when the target is an address */
@@ -89,10 +100,9 @@ function ranges(p: string, n: number): boolean { return p === '*' || p.split(/[/
 /** Domain rule-set entry: "+.a.com" = itself and below, ".a.com" = below, "*" = one label. */
 function domainEntry(e: string, host: string): boolean {
   const x = e.trim().toLowerCase(); if (!host) return false;
-  if (x.startsWith('+.')) return host === x.slice(2) || host.endsWith(x.slice(1));
-  if (x.startsWith('.')) return host.endsWith(x) && host.length > x.length;
-  if (!x.includes('*')) return host === x;
-  const a = x.split('.'); const b = host.split('.'); return a.length === b.length && a.every((l, i) => l === '*' || l === b[i]);
+  const below = x.startsWith('+.') ? 0 : x.startsWith('.') ? 1 : -1;
+  const a = x.replace(/^\+?\./, '').split('.'); const b = host.split('.'); const extra = b.length - a.length;
+  return (below < 0 ? extra === 0 : extra >= below) && a.every((l, i) => l === '*' || l === b[i + extra]);
 }
 function overIps(c: Ctx, test: (ip: Ip) => boolean | null, noResolve = false): Tri {
   if (!c.ips) return dunno('dns');
@@ -141,13 +151,14 @@ export function evalRule(type: string, payload: string, c: Ctx, noResolve = fals
     case 'match': return YES;
     case 'geosite': return c.host ? dunno('geosite') : NO;
     case 'geoip':
+      if (l === 'private' && c.ips?.some(special)) return dunno('geoip');
       if (l === 'lan' || l === 'private') return overIps(c, (ip) => LAN.some((x) => inCidr(ip, x)), noResolve);
       return c.ips?.length === 0 ? NO : dunno(c.ips ? 'geoip' : 'dns');
-    case 'srcgeoip': return l === 'lan' || l === 'private' ? overSrc(c, (ip) => LAN.some((x) => inCidr(ip, x))) : c.src?.length && c.src.every(isLan) ? NO : dunno('geoip');
+    case 'srcgeoip': return l === 'private' && c.src?.some(special) ? dunno('geoip') : l === 'lan' || l === 'private' ? overSrc(c, (ip) => LAN.some((x) => inCidr(ip, x))) : c.src?.length && c.src.every(isLan) ? NO : dunno('geoip');
     case 'ipasn': return c.ips?.length === 0 ? NO : dunno('asn');
     case 'srcipasn': return c.src?.length && c.src.every(isLan) ? NO : dunno('asn');
     case 'ruleset': return ruleSet(p, c, depth);
-    case 'subrules': { const parts = splitLogic(p); const t = parts?.length === 1 ? evalText(parts[0]!, c, depth) : evalText(p.replace(/^\(|\)$/g, ''), c, depth); return t.r === false ? NO : dunno('sub'); }
+    case 'subrules': { const parts = splitLogic(`(${p})`); const t = parts?.length === 1 ? evalText(parts[0]!, c, depth) : dunno('sub'); return t.r === false ? NO : dunno('sub'); }
     case 'and': case 'or': case 'not': {
       const parts = splitLogic(p.replace(/^\(!/, '(')); if (!parts?.length) return dunno('other');
       const t = parts.map((x) => evalText(x, c, depth)); const u = t.find((x) => x.r === null);
@@ -159,7 +170,21 @@ export function evalRule(type: string, payload: string, c: Ctx, noResolve = fals
     default: return dunno(/^process/.test(norm(type)) ? 'inbound' : 'other');
   }
 }
+/** A private network smaller than /16: a list of the user's own devices rather than "the whole LAN". */
+const ownDevices = (e: string) => { const i = e.indexOf('/'); return isLan(i < 0 ? e : e.slice(0, i)) && (i < 0 || Number(e.slice(i + 1)) > (e.includes(':') ? 64 : 16)); };
+/**
+ * RULE-SET,name,target,src compares the entries with the device instead of the site, and the API hides that flag.
+ * The answer is certain only when both readings agree.
+ */
 function ruleSet(name: string, c: Ctx, depth: number): Tri {
+  const t = matchSet(name, c, depth); const s = c.sets.get(name); const b = s?.behavior.toLowerCase();
+  if (!s?.payload || b === 'domain' || t.r === null) return t;
+  const own = (b === 'ipcidr' ? s.payload : s.payload.flatMap((e) => /^\s*IP-?CIDR6?\s*,\s*([^,\s]+)/i.exec(e)?.[1] ?? [])).filter(ownDevices);
+  if (!own.length) return t;
+  const swapped = overSrc(c, (ip) => own.some((e) => inCidr(ip, e) === true));
+  return swapped.r === t.r ? t : dunno('swap');
+}
+function matchSet(name: string, c: Ctx, depth: number): Tri {
   const s = c.sets.get(name); const b = s?.behavior.toLowerCase();
   if (!s) return dunno('list');
   if (s.ruleCount === 0 || (b === 'domain' && !c.host) || (b === 'ipcidr' && c.ips?.length === 0)) return NO;
