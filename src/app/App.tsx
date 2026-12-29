@@ -1,5 +1,5 @@
 import { ChevronsUpDown, Ellipsis, Search, ServerCog, WifiOff } from 'lucide-react';
-import { Component, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
+import { Component, type ComponentType, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { setPauseWhenHidden } from '@/api/client';
 import { common, defineMessages, useM } from '@/i18n';
@@ -17,12 +17,15 @@ import { href, navigate, type Route, useLocation } from './router';
 import './app.css';
 
 setPauseWhenHidden(() => useSettings.getState().pauseHidden);
-const pages: Record<Route, ReturnType<typeof lazy>> = {
-  overview: lazy(() => import('@/features/overview')), proxies: lazy(() => import('@/features/proxies')), connections: lazy(() => import('@/features/connections')), devices: lazy(() => import('@/features/devices')),
-  rules: lazy(() => import('@/features/rules')), analytics: lazy(() => import('@/features/analytics')), logs: lazy(() => import('@/features/logs')), diagnostics: lazy(() => import('@/features/dns')),
-  core: lazy(() => import('@/features/config')), settings: lazy(() => import('@/features/settings')),
+/** Set when the code of a screen did not load. React and browsers remember such a failure, and after a panel update the old files are gone: only a reload helps. */
+let codeMissing = false;
+const screen = (load: () => Promise<{ default: ComponentType }>) => lazy(() => load().catch((e: unknown) => { codeMissing = true; throw e; }));
+const pages: Record<Route, ReturnType<typeof screen>> = {
+  overview: screen(() => import('@/features/overview')), proxies: screen(() => import('@/features/proxies')), connections: screen(() => import('@/features/connections')), devices: screen(() => import('@/features/devices')),
+  rules: screen(() => import('@/features/rules')), analytics: screen(() => import('@/features/analytics')), logs: screen(() => import('@/features/logs')), diagnostics: screen(() => import('@/features/dns')),
+  core: screen(() => import('@/features/config')), settings: screen(() => import('@/features/settings')),
 };
-const Setup = lazy(() => import('@/features/setup'));
+const Setup = screen(() => import('@/features/setup'));
 
 const m = defineMessages({
   skip: ['К содержимому', 'Skip to content'], nav: ['Разделы', 'Sections'], find: ['Поиск и команды', 'Search and commands'], findShort: ['Поиск', 'Search'], switchCore: ['Сменить ядро', 'Switch core'], manage: ['Подключения', 'Connections to cores'],
@@ -50,7 +53,7 @@ class Boundary extends Component<{ children: ReactNode; fallback: (reset: () => 
   override state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   override componentDidCatch(e: unknown) { console.error(e); }
-  override render() { return this.state.failed ? this.props.fallback(() => this.setState({ failed: false })) : this.props.children; }
+  override render() { return this.state.failed ? this.props.fallback(() => { if (codeMissing) location.reload(); else this.setState({ failed: false }); }) : this.props.children; }
 }
 
 const Mark = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden><circle cx="12" cy="12" r="9.2" /><path d="M12 2.8c3.2 2.6 4.8 5.6 4.8 9.2s-1.6 6.6-4.8 9.2" /><circle cx="16.3" cy="9" r="2.3" fill="var(--accent)" stroke="none" /></svg>;
@@ -66,8 +69,8 @@ function BackendMenu({ compact }: { compact?: boolean }) {
     trigger={(p) => <button type="button" className={cx('core-btn', compact && 'is-compact')} {...p}><span className="sr-only">{t.switchCore}: </span><StatusDot /><span className="core-name"><b className="truncate">{b?.name}</b>{!compact && <small className="truncate">{version || '…'}</small>}</span><ChevronsUpDown size={14} /></button>} />;
 }
 function Speeds({ spark }: { spark?: boolean }) {
-  const now = useTraffic((s) => s.now); const down = useTraffic((s) => s.down);
-  return <div className="speeds num" aria-live="off">{spark && <Sparkline values={down.slice(-60)} color="var(--c1)" height={26} />}<div><span title="Download"><i className="arr" style={{ color: 'var(--c1)' }}>↓</i>{speed(now.down)}</span><span title="Upload"><i className="arr" style={{ color: 'var(--c2)' }}>↑</i>{speed(now.up)}</span></div></div>;
+  const now = useTraffic((s) => s.now); const down = useTraffic((s) => s.down); const c = useM(common);
+  return <div className="speeds num" aria-live="off">{spark && <Sparkline values={down.slice(-60)} color="var(--c1)" height={26} />}<div><span title={c.downloadTraffic}><i className="arr" style={{ color: 'var(--c1)' }}>↓</i>{speed(now.down)}</span><span title={c.upload}><i className="arr" style={{ color: 'var(--c2)' }}>↑</i>{speed(now.up)}</span></div></div>;
 }
 const toastHost = document.createElement('div');
 toastHost.className = 'toasts'; toastHost.setAttribute('role', 'status'); toastHost.popover = 'manual';
@@ -104,8 +107,10 @@ export function App() {
   useEffect(() => { if (shell) void import('@/stores/logs').then((l) => l.startLogs()); }, [shell]);
   // On a low screen the side menu scrolls: keep the current section in sight.
   useEffect(() => { document.querySelector('.side .nav-link.is-on')?.scrollIntoView({ block: 'nearest' }); }, [route, shell]);
+  // Back and shortcuts can change the section under an open window that belongs to the previous one.
+  useEffect(() => { setMore(false); usePalette.getState().set(false); useConfirm.getState().req?.resolve(false); useConfirm.setState({ req: null }); }, [route]);
   const Page = pages[route];
-  if (!shell || !activeBackend()) return <><Suspense fallback={null}><Setup /></Suspense><Toasts /><Confirm /></>;
+  if (!shell || !activeBackend()) return <><Boundary fallback={(reset) => <Empty icon={WifiOff} title={t.crash} action={<Button onClick={reset}>{c.retry}</Button>} />}><Suspense fallback={null}><Setup /></Suspense></Boundary><Toasts /><Confirm /></>;
   const link = (r: Route, I: (typeof NAV)[number]['icon'], cls = '') => <a key={r} href={href(r)} className={cx('nav-link', cls, route === r && 'is-on')} aria-current={route === r ? 'page' : undefined} title={n[r]} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); setMore(false); if (route === r) scrollTo({ top: 0, behavior: glide() }); else navigate(r); }}><I size={19} strokeWidth={1.8} /><span>{n[r]}</span></a>;
   return (
     <div className="app">

@@ -31,7 +31,7 @@
   --good-bg: #dcece1; --fair-bg: #f3e6c6; --poor-bg: #f6dfd0; --down-bg: #f5dcdb;
   --shadow: 0 1px 2px rgb(40 36 20 / .05); --shadow-pop: 0 12px 36px rgb(40 36 20 / .18), 0 2px 6px rgb(40 36 20 / .08);
   --scrim: rgb(30 30 26 / .38);
-  --c1: #2d62b3; --c2: #b8662a; --c3: #3d8463; --c4: #96527f; --c5: #8c7a1f; --c6: #3e8a98; --c7: #8a5a44; --c8: #6b6fae;
+  --c1: #2d62b3; --c2: #a2551c; --c3: #3d8463; --c4: #96527f; --c5: #8c7a1f; --c6: #3e8a98; --c7: #8a5a44; --c8: #6b6fae;
 }
 [data-theme='dark'] {
   color-scheme: dark;
@@ -44,6 +44,8 @@
   --scrim: rgb(0 0 0 / .58);
   --c1: #7fb0f0; --c2: #e2a06a; --c3: #7cc4a0; --c4: #d28fbb; --c5: #cfbc5c; --c6: #79c3d1; --c7: #c99a83; --c8: #a8abe6;
 }
+/* Until the script sets the theme, the empty page follows the system instead of flashing white at night. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; --bg: #101214; } }
 [data-theme='dark'][data-oled='true'] { --bg: #000; --surface: #0c0e0f; --surface-2: #121516; --sunken: #000; --raised: #181c1e; }
 
 /* accent inks */
