@@ -3,8 +3,8 @@ import type { RequestOptions } from '@/api/client';
 
 interface Copy { v: 1; at: number; data: Record<string, unknown> }
 /** A browser that has already met the core. `onPut` runs while the answer to a write is on its way. */
-async function browser(core: { v: Copy | null; puts: number; onPut?: () => void; blind?: boolean }) {
-  localStorage.clear(); vi.resetModules();
+async function browser(core: { v: Copy | null; puts: number; onPut?: () => void; blind?: boolean }, saved?: object) {
+  localStorage.clear(); if (saved) localStorage.setItem('meridian:settings', JSON.stringify(saved)); vi.resetModules();
   const client = await import('@/api/client'); const session = await import('@/stores/session'); const { useSettings } = await import('@/stores/settings'); const sync = await import('@/stores/sync');
   session.useSession.setState({ backends: [{ id: 'c', name: 'c', url: 'http://core.test', secret: '' }], activeId: 'c', status: 'online' });
   client.setTransport({ request: async <T,>(method: string, path: string, o?: RequestOptions) => {
@@ -59,6 +59,13 @@ describe('two browsers', () => {
     pc.get().setDeviceName('a', 'TV'); pc.get().setDeviceName('n', ''); pc.get().toggleFavorite('A'); pc.get().toggleFavorite('Z'); pc.get().set({ testTimeout: 5000 });
     if (later) elsewhere({ deviceNames: { ...core.v.data.deviceNames as object, c: 'Tablet' } });
     await pc.sync(); expect(core.v.data).toMatchObject({ deviceNames: { a: 'TV', b: 'Tablet renamed', ...(later && { c: 'Tablet' }) }, testTimeout: 5000 }); expect(core.v.data.deviceNames).not.toHaveProperty('n'); expect([...core.v.data.favorites as string[]].sort()).toEqual(['A', 'B']);
+  });
+  it('an unconfirmed first write is forgotten once the copy on the core is taken over', async () => {
+    core.v = null as never; core.onPut = () => { core.blind = true; };
+    const pc = await browser(core, { deviceNames: { a: 'TV' } }); expect(core.puts).toBe(1);
+    elsewhere({ deviceNames: { a: 'TV', c: 'Tablet' } }); await pc.sync(); expect(pc.get().deviceNames).toEqual({ a: 'TV', c: 'Tablet' });
+    elsewhere({ deviceNames: { a: 'TV', c: 'Renamed' } }); pc.get().setDeviceName('d', 'Printer'); await pc.sync();
+    expect(core.v.data.deviceNames).toEqual({ a: 'TV', c: 'Renamed', d: 'Printer' });
   });
   it('an edit made during the write does not undo what was just merged', async () => {
     const pc = await browser(core); elsewhere({ deviceNames: { a: 'TV', c: 'Tablet' } });

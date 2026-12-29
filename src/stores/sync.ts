@@ -76,7 +76,7 @@ async function sync() {
     const remote = parseRemote(await api.storageGet<unknown>(KEY));
     if (id !== core) return;
     const l = local(); const mine = pickShared(useSettings.getState()); const dirty = l.at > l.base;
-    if (remote && !dirty) { if (!same({ ...mine, ...remote.data }, mine)) put(remote.data); save({ at: remote.at, base: remote.at, data: pickShared(useSettings.getState()) }); }
+    if (remote && !dirty) { if (!same({ ...mine, ...remote.data }, mine)) put(remote.data); save({ at: remote.at, base: remote.at, data: pickShared(useSettings.getState()), sent: undefined }); }
     else if (dirty || !remote) {
       const untouched = !remote && !dirty && same(mine, pickShared(defaultSettings));
       if (!untouched && !useSettings.getState().viewOnly) {
