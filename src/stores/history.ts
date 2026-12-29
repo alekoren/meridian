@@ -28,6 +28,8 @@ export const ruleKey = (c: { rule: string; rulePayload: string }) => (c.rule ? c
 
 /* ---------- who records ---------- */
 export interface Lease { id: string; t: number }
+/** Always the same length: a full storage refuses a longer value, and a released mark that cannot be taken again lets every tab record. */
+export const padLease = (l: Lease) => ({ ...l, pad: ''.padEnd(48 - JSON.stringify(l).length) });
 export interface Batch { from: number; to: number; rows: Delta[]; /** seconds watched */ secs: number }
 /** A lease older than this belongs to a tab that is gone or frozen. */
 export const LEASE_TTL = 5000;
@@ -254,7 +256,7 @@ export const maintainHistory = (now = Date.now()) => serial(async () => {
 const TAB = uid();
 const leaseKey = () => `recorder.${active()}`;
 let day = '';
-const recorder = new Recorder(TAB, () => readJson<Lease | null>(leaseKey(), null), (l) => writeJson(leaseKey(), l), (b) => {
+const recorder = new Recorder(TAB, () => readJson<Lease | null>(leaseKey(), null), (l) => writeJson(leaseKey(), padLease(l)), (b) => {
   addBatch(buf, active(), b);
   timer ??= setTimeout(() => void flushHistory(), 20_000);
   const d = dayKey(b.to); if (day && d !== day) setTimeout(() => void maintainHistory(), 5000); day = d;

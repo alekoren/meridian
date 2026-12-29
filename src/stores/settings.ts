@@ -49,12 +49,21 @@ export interface Settings {
 export const defaultSettings: Settings = {
   lang: typeof navigator !== 'undefined' && navigator.language && !/^(ru|be|uk|kk)/i.test(navigator.language) ? 'en' : 'ru',
   theme: 'system', oled: false, accent: 'ink', motion: true,
-  testUrl: 'https://www.gstatic.com/generate_204', testTimeout: 5000, testConcurrency: 8, latencyGood: 200, latencyFair: 500,
+  testUrl: 'https://www.gstatic.com/generate_204', testTimeout: 5000, testConcurrency: 5, latencyGood: 200, latencyFair: 500,
   proxySort: 'config', proxyDensity: 'comfortable', hideDead: false, showHiddenGroups: false,
   closeOnSwitch: false, closedLimit: 500, logLimit: 2000, recordHistory: true, historyDays: 30,
   deviceNames: {}, favorites: [], overviewWidgets: [], overviewHidden: [],
   pauseHidden: typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches, viewOnly: false, sync: true, ui: {},
 };
+
+/**
+ * Settings that describe the network rather than this screen. They are kept per core (home and dacha have different
+ * devices behind the same addresses) and shared between browsers through the core's /storage.
+ * Never put secrets here: anyone with the core's secret can read the storage.
+ */
+export const SHARED = ['deviceNames', 'favorites', 'testUrl', 'testTimeout', 'testConcurrency', 'latencyGood', 'latencyFair', 'overviewWidgets', 'overviewHidden'] as const satisfies (keyof Settings)[];
+export type Shared = Pick<Settings, (typeof SHARED)[number]>;
+export const pickShared = (s: Settings): Shared => Object.fromEntries(SHARED.map((k) => [k, s[k]])) as unknown as Shared;
 
 interface Store extends Settings {
   set: (patch: Partial<Settings>) => void;
@@ -62,11 +71,13 @@ interface Store extends Settings {
   toggleFavorite: (name: string) => void;
   setDeviceName: (ip: string, name: string) => void;
   exportSettings: () => string;
-  /** throws on malformed input; unknown keys and wrong types are ignored */
-  importSettings: (json: string) => void;
+  /** Throws on malformed input; unknown keys and wrong types are ignored. True: view-only is on, so the shared settings of the file were left out. */
+  importSettings: (json: string) => boolean;
   resetSettings: () => void;
 }
 
+/** A browser opens six connections to one address at most. Waiting tests must leave one for the user's own actions. */
+export const MAX_TESTS = 5;
 const KEY = 'settings';
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Names come from other browsers and imported files. */
@@ -84,7 +95,7 @@ export function sanitize(input: unknown): Partial<Settings> {
   oneOf('lang', ['ru', 'en']); oneOf('theme', ['system', 'light', 'dark']); oneOf('accent', ['ink', 'pine', 'rust', 'plum', 'graphite']);
   oneOf('proxySort', ['config', 'latency', 'name']); oneOf('proxyDensity', ['comfortable', 'compact']);
   const clamp = (k: string, lo: number, hi: number) => { if (k in out) out[k] = Math.min(hi, Math.max(lo, Number(out[k]) || lo)); };
-  clamp('testTimeout', 500, 30000); clamp('testConcurrency', 1, 64); clamp('latencyGood', 10, 5000); clamp('latencyFair', 20, 10000);
+  clamp('testTimeout', 500, 30000); clamp('testConcurrency', 1, MAX_TESTS); clamp('latencyGood', 10, 5000); clamp('latencyFair', 20, 10000);
   clamp('closedLimit', 0, 5000); clamp('logLimit', 100, 20000); clamp('historyDays', 1, 365);
   if ('deviceNames' in out) out.deviceNames = cleanNames(out.deviceNames as Record<string, unknown>);
   if ('testUrl' in out && !/^https?:\/\//.test(out.testUrl as string)) delete out.testUrl;
@@ -105,8 +116,16 @@ export const useSettings = create<Store>()((set, get) => {
     toggleFavorite: (name) => { const f = get().favorites; commit({ favorites: f.includes(name) ? f.filter((x) => x !== name) : [...f, name] }); },
     setDeviceName: (ip, name) => { const d = { ...get().deviceNames }; if (name.trim()) d[ip] = name.trim(); else delete d[ip]; commit({ deviceNames: d }); },
     exportSettings: () => JSON.stringify({ app: 'meridian', version: 1, settings: pick(get()) }, null, 2),
-    importSettings: (json) => { const p = JSON.parse(json) as { settings?: unknown }; commit(sanitize(p.settings ?? p)); },
-    resetSettings: () => commit(defaultSettings),
+    importSettings: (json) => {
+      const p = JSON.parse(json) as { settings?: unknown }; const f = sanitize(p.settings ?? p); const now = get();
+      delete f.viewOnly; // belongs to the device, not to the file
+      const skip = now.viewOnly && (now.sync || !!f.sync) && SHARED.some((k) => k in f);
+      if (skip) for (const k of SHARED) delete f[k];
+      commit(f); return skip;
+    },
+    // Permissions and history are not appearance: a shorter retention would delete records at the next start. In view-only
+    // the shared settings stay too, otherwise they would be erased in every browser once it is switched off.
+    resetSettings: () => { const s = get(); const { viewOnly, sync, recordHistory, historyDays } = s; commit({ ...defaultSettings, viewOnly, sync, recordHistory, historyDays, ...(viewOnly && sync && pickShared(s)) }); },
   };
 });
 /** A stored value of another shape (edited file, older version) must not reach a screen that expects the shape of `fallback`. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSettings } from '@/stores/settings';
-import { merge, parseRemote, pickShared } from '@/stores/sync';
+import { defaultSettings, pickShared } from '@/stores/settings';
+import { merge, parseRemote } from '@/stores/sync';
 
 describe('settings sync', () => {
   it('ignores garbage and unknown keys from the core', () => {
