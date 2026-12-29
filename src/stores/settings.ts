@@ -56,6 +56,15 @@ export const defaultSettings: Settings = {
   pauseHidden: typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches, viewOnly: false, sync: true, ui: {},
 };
 
+/**
+ * Settings that describe the network rather than this screen. They are kept per core (home and dacha have different
+ * devices behind the same addresses) and shared between browsers through the core's /storage.
+ * Never put secrets here: anyone with the core's secret can read the storage.
+ */
+export const SHARED = ['deviceNames', 'favorites', 'testUrl', 'testTimeout', 'testConcurrency', 'latencyGood', 'latencyFair', 'overviewWidgets', 'overviewHidden'] as const satisfies (keyof Settings)[];
+export type Shared = Pick<Settings, (typeof SHARED)[number]>;
+export const pickShared = (s: Settings): Shared => Object.fromEntries(SHARED.map((k) => [k, s[k]])) as unknown as Shared;
+
 interface Store extends Settings {
   set: (patch: Partial<Settings>) => void;
   setUi: (key: string, value: unknown) => void;

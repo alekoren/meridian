@@ -2,31 +2,31 @@ import { create } from 'zustand';
 import { api, ApiError } from '@/api/client';
 import { readJson, writeJson } from '@/lib/storage';
 import { registerStore, useSession } from './session';
-import { defaultSettings, sanitize, type Settings, useSettings } from './settings';
+import { defaultSettings, pickShared, sanitize, SHARED, type Settings, type Shared, useSettings } from './settings';
 
-/**
- * Settings that describe the network rather than this screen. They are kept per core (home and dacha have different
- * devices behind the same addresses) and shared between browsers through the core's /storage.
- * Never put secrets here: anyone with the core's secret can read the storage.
- */
-export const SHARED = ['deviceNames', 'favorites', 'testUrl', 'testTimeout', 'testConcurrency', 'latencyGood', 'latencyFair', 'overviewWidgets', 'overviewHidden'] as const satisfies (keyof Settings)[];
-export type Shared = Pick<Settings, (typeof SHARED)[number]>;
 export interface Remote { v: 1; at: number; data: Partial<Shared> }
 const KEY = 'meridian.settings';
-interface Local { at: number; /** `at` of the last version seen on the core */ base: number; data: Partial<Shared> }
+interface Local { at: number; /** `at` of the last version seen on the core */ base: number; data: Partial<Shared>; /** what both sides had before the first edit that is not sent yet */ was?: Partial<Shared> }
 type SyncState = 'off' | 'idle' | 'busy' | 'ok' | 'unsupported' | 'error';
 export const useSync = create<{ state: SyncState; at: number }>()(() => ({ state: 'idle', at: 0 }));
 
-export const pickShared = (s: Settings): Shared => Object.fromEntries(SHARED.map((k) => [k, s[k]])) as unknown as Shared;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export function parseRemote(x: unknown): Remote | null {
   const r = x as Remote | null;
   if (!r || typeof r !== 'object' || typeof r.at !== 'number' || !r.data) return null;
   return typeof r.data === 'object' && !Array.isArray(r.data) ? { v: 1, at: r.at, data: clean(r.data) } : null;
 }
-/** Both sides changed since they last met: keep every name and favourite, prefer this browser for the rest. */
-export function merge(local: Shared, remote: Partial<Shared>): Shared {
-  return { ...remote, ...local, deviceNames: { ...remote.deviceNames, ...local.deviceNames }, favorites: [...new Set([...(remote.favorites ?? []), ...local.favorites])] };
+/**
+ * Both sides changed since they last met. With `was`, their last common version, only what changed here is applied to the
+ * other side, so deletions stay deleted. Without it every name and favourite is kept. On a real conflict this browser wins.
+ */
+export function merge(local: Shared, remote: Partial<Shared>, was?: Partial<Shared>): Shared {
+  if (!was) return { ...remote, ...local, deviceNames: { ...remote.deviceNames, ...local.deviceNames }, favorites: [...new Set([...(remote.favorites ?? []), ...local.favorites])] };
+  const theirs = Object.fromEntries(SHARED.map((k) => [k, k in remote && same(local[k], was[k]) ? remote[k] : local[k]])) as unknown as Shared;
+  const mine = new Map(Object.entries(local.deviceNames)); const old = new Map(Object.entries(was.deviceNames ?? {})); const names = new Map(Object.entries(remote.deviceNames ?? local.deviceNames));
+  for (const ip of new Set([...mine.keys(), ...old.keys()])) { const n = mine.get(ip); if (n === old.get(ip)) continue; if (n === undefined) names.delete(ip); else names.set(ip, n); }
+  const fav = was.favorites ?? [];
+  return { ...theirs, deviceNames: Object.fromEntries(names), favorites: [...new Set([...(remote.favorites ?? local.favorites).filter((x) => local.favorites.includes(x) || !fav.includes(x)), ...local.favorites.filter((x) => !fav.includes(x))])] };
 }
 
 let core = readJson<string>('sync.core', '');
@@ -78,7 +78,7 @@ async function sync() {
     else if (dirty || !remote) {
       const untouched = !remote && !dirty && same(mine, pickShared(defaultSettings));
       if (!untouched && !useSettings.getState().viewOnly) {
-        const data = remote && remote.at !== l.base ? merge(mine, remote.data) : mine;
+        const data = remote && remote.at !== l.base ? merge(mine, remote.data, l.was && clean(l.was)) : mine;
         const at = Date.now();
         await api.storagePut(KEY, { v: 1, at, data } satisfies Remote);
         // The core answers 204 even when it stores nothing, so read back.
@@ -87,8 +87,8 @@ async function sync() {
         if (back?.at !== at) throw new Error('not stored');
         // Edits made while the request was in flight stay dirty and go out next.
         const now = pickShared(useSettings.getState()); const raced = !same(now, mine);
-        if (!raced) put(data);
-        save({ base: at, at: raced ? at + 1 : at, data: raced ? now : data });
+        const next = raced ? merge(now, data, mine) : data; put(next);
+        save({ base: at, at: raced ? at + 1 : at, data: next, was: data });
         if (raced) schedule();
       }
     }
@@ -115,7 +115,7 @@ export function startSync() {
     if (s.sync !== p.sync) { useSync.setState({ state: s.sync ? 'idle' : 'off' }); if (s.sync) void syncNow(); }
     if (p.viewOnly && !s.viewOnly) void syncNow(); // what was edited meanwhile
     if (applying || SHARED.every((k) => s[k] === p[k])) return;
-    save({ at: Math.max(Date.now(), local().base + 1), data: pickShared(s) });
+    const l = local(); save({ at: Math.max(Date.now(), l.base + 1), data: pickShared(s), ...(l.base && l.at <= l.base ? { was: l.data } : {}) });
     if (s.sync) schedule();
   });
   registerStore({ reset: () => { clearTimeout(timer); useSync.setState({ state: useSettings.getState().sync ? 'idle' : 'off', at: 0 }); }, online: () => void syncNow() });
