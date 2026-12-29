@@ -1,5 +1,7 @@
 # Meridian
 
+[English](#english) · [Скачать](https://github.com/alekoren/meridian/releases/latest)
+
 Панель управления ядром [Mihomo](https://github.com/MetaCubeX/mihomo) для компьютера, планшета и телефона. Статические файлы: сервер не нужен, интернет для работы самой панели не нужен, обращается она только к вашему ядру.
 
 Проверялась в Chromium с запущенным Mihomo 1.19.36; совместимость с alpha-148bb6b сверена по исходникам. Safari, Firefox и настоящие телефоны не проверялись. На старых ядрах недоступные функции не показываются или объясняются.
@@ -30,12 +32,12 @@
 3. Укажите в `config.yaml`:
 
    ```yaml
-   external-controller: 0.0.0.0:9090
+   external-controller: 192.168.1.1:9090   # адрес роутера в домашней сети
    external-ui: meridian
    secret: "длинный-случайный-пароль"
    ```
 
-   Путь считается от папки конфигурации ядра. Папки за её пределами ядро отклоняет, пока они не добавлены в `SAFE_PATHS`.
+   Не открывайте этот порт в интернет. Путь считается от папки конфигурации ядра. Папки за её пределами ядро отклоняет, пока они не добавлены в `SAFE_PATHS`.
 4. Перезапустите ядро: для `external-ui` перечитывания конфига недостаточно.
 5. Откройте `http://адрес-роутера:9090/ui/` и введите секрет.
 
@@ -43,14 +45,18 @@
 
 ### Автоматическая загрузка
 
-Если релиз доступен без авторизации, ядро умеет скачивать панель само:
+Ядро умеет скачать панель само. Укажите новую или пустую папку и перезапустите ядро:
 
 ```yaml
 external-ui: meridian
 external-ui-url: "https://github.com/alekoren/meridian/releases/latest/download/meridian.zip"
 ```
 
-Для закрытого репозитория этот способ не работает: ядро не умеет входить в GitHub. Если папка `external-ui` пуста, а `external-ui-url` не указан, ядро скачает другую панель.
+Ядру нужен доступ к GitHub. Если папка `external-ui` пуста, а `external-ui-url` не указан, ядро скачает другую панель.
+
+### Рядом с другой панелью
+
+Распакуйте архив в подпапку `meridian` внутри папки, указанной в `external-ui`. Прежняя панель останется на `/ui/`, Meridian откроется на `http://адрес-роутера:9090/ui/meridian/`. Менять конфиг и перезапускать ядро не нужно. Если обновление прежней панели заменит папку целиком, распакуйте Meridian заново.
 
 ### Подключение ссылкой
 
@@ -84,3 +90,24 @@ npm run release       # release/meridian.zip
 ## Благодарности и лицензия
 
 Идеи изучены у metacubexd, zashboard, yacd, Yacd-meta, neko-master, Clash Verge Rev и других; код написан заново. Лицензия [MIT](LICENSE). Сторонние компоненты и шрифты: [public/THIRD-PARTY.txt](public/THIRD-PARTY.txt).
+
+## English
+
+A dashboard for the [Mihomo](https://github.com/MetaCubeX/mihomo) core on desktop, tablet and phone. It is a set of static files that talks only to your core. The interface is available in English and Russian.
+
+**Automatic install.** Add this to `config.yaml`, using a new or empty folder, then restart the core:
+
+```yaml
+external-controller: 192.168.1.1:9090   # LAN address of the router
+external-ui: meridian
+external-ui-url: "https://github.com/alekoren/meridian/releases/latest/download/meridian.zip"
+secret: "a-long-random-password"
+```
+
+Open `http://router-address:9090/ui/` and enter the secret. Do not expose this port to the internet.
+
+**Manual install.** Download `meridian.zip` from [Releases](https://github.com/alekoren/meridian/releases/latest) and unpack it into the `external-ui` folder.
+
+**Next to another dashboard.** Unpack it into a `meridian` subfolder of the current `external-ui` folder and open `/ui/meridian/`. No config change or restart is needed.
+
+Tested in Chromium with Mihomo 1.19.36. Safari, Firefox and physical phones have not been tested. Core settings changed in the panel last until the core restarts.
