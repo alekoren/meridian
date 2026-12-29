@@ -4,7 +4,7 @@
 
 Панель управления ядром [Mihomo](https://github.com/MetaCubeX/mihomo) для компьютера, планшета и телефона. Статические файлы: сервер не нужен, интернет для работы самой панели не нужен, обращается она только к вашему ядру.
 
-Проверялась в Chromium с запущенным Mihomo 1.19.36; совместимость с alpha-148bb6b сверена по исходникам. Safari, Firefox и настоящие телефоны не проверялись. На старых ядрах недоступные функции не показываются или объясняются.
+Проверялась в Chromium с запущенным Mihomo 1.19.36; совместимость с alpha-148bb6b сверена по исходникам. Все экраны также открывались в движках Firefox и WebKit при ширине 390, 768 и 1440 пикселей. На настоящих телефонах и в самом Safari панель не проверялась. На старых ядрах недоступные функции не показываются или объясняются.
 
 ![Обзор](docs/screens/overview.png)
 
@@ -110,4 +110,4 @@ Open `http://router-address:9090/ui/` and enter the secret. Do not expose this p
 
 **Next to another dashboard.** Unpack it into a `meridian` subfolder of the current `external-ui` folder and open `/ui/meridian/`. No config change or restart is needed.
 
-Tested in Chromium with Mihomo 1.19.36. Safari, Firefox and physical phones have not been tested. Core settings changed in the panel last until the core restarts.
+Tested in Chromium with Mihomo 1.19.36. Every screen was also opened in the Firefox and WebKit engines at 390, 768 and 1440 px. Physical phones and Safari itself have not been tested. Core settings changed in the panel last until the core restarts.
