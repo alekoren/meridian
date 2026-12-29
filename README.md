@@ -2,7 +2,7 @@
 
 [English](#english) · [Скачать](https://github.com/alekoren/meridian/releases/latest)
 
-Панель управления ядром [Mihomo](https://github.com/MetaCubeX/mihomo) для компьютера, планшета и телефона. Статические файлы: сервер не нужен, интернет для работы самой панели не нужен, обращается она только к вашему ядру.
+Панель управления ядром [Mihomo](https://github.com/MetaCubeX/mihomo) для компьютера, планшета и телефона. Статические файлы: сервер не нужен, интернет для работы самой панели не нужен, обращается она только к вашему ядру. Исключение одно: проверка IP на обзоре, её запускаете вы сами.
 
 Проверялась в Chromium с запущенным Mihomo 1.19.36; совместимость с alpha-148bb6b сверена по исходникам. Все экраны также открывались в движках Firefox и WebKit при ширине 390, 768 и 1440 пикселей. На настоящих телефонах и в самом Safari панель не проверялась. На старых ядрах недоступные функции не показываются или объясняются.
 
@@ -54,13 +54,22 @@ external-ui-url: "https://github.com/alekoren/meridian/releases/latest/download/
 
 Ядру нужен доступ к GitHub. Если папка `external-ui` пуста, а `external-ui-url` не указан, ядро скачает другую панель.
 
+### Обновление
+
+Перезапуск ядра сам по себе панель не обновляет.
+
+- **Вручную.** Удалите содержимое папки панели и распакуйте туда новый `meridian.zip`.
+- **Автоматически,** если указан `external-ui-url`. Удалите содержимое папки `external-ui` и перезапустите ядро: оно скачает новую версию.
+
+Если в папке `external-ui` лежит ещё одна панель, обновляйте вручную и её файлы не трогайте: сама загрузка срабатывает только для пустой папки. Команда ядра `POST /upgrade/ui` тоже обновляет панель, но стирает всю папку `external-ui` вместе с соседними панелями, а без `external-ui-url` ставит другую панель.
+
 ### Рядом с другой панелью
 
 Распакуйте архив в подпапку `meridian` внутри папки, указанной в `external-ui`. Прежняя панель останется на `/ui/`, Meridian откроется на `http://адрес-роутера:9090/ui/meridian/`. Менять конфиг и перезапускать ядро не нужно. Если обновление прежней панели заменит папку целиком, распакуйте Meridian заново.
 
 ### Подключение ссылкой
 
-`http://адрес:9090/ui/?hostname=192.168.1.1&port=9090&secret=пароль`. Секрет сразу убирается из адресной строки. Если в браузере уже сохранено другое ядро, панель спросит, прежде чем подключиться по ссылке к новому адресу.
+`http://адрес:9090/ui/?hostname=192.168.1.1&port=9090&secret=пароль`. Секрет сразу убирается из адресной строки, но сама ссылка остаётся в истории браузера: на чужом или общем устройстве вводите секрет вручную. Знаки `+`, `&`, `#` и `%` в секрете замените кодами `%2B`, `%26`, `%23` и `%25` или возьмите секрет из латинских букв и цифр. Если в браузере уже сохранено другое ядро, панель спросит, прежде чем подключиться по ссылке к новому адресу.
 
 ## Что важно знать
 
@@ -93,7 +102,7 @@ npm run release       # release/meridian.zip
 
 ## English
 
-A dashboard for the [Mihomo](https://github.com/MetaCubeX/mihomo) core on desktop, tablet and phone. It is a set of static files that talks only to your core. The interface is available in English and Russian.
+A dashboard for the [Mihomo](https://github.com/MetaCubeX/mihomo) core on desktop, tablet and phone. It is a set of static files that talks only to your core, except for the IP check on Overview, which you start yourself. The interface is available in English and Russian.
 
 **Automatic install.** Add this to `config.yaml`, using a new or empty folder, then restart the core:
 
@@ -108,6 +117,10 @@ Open `http://router-address:9090/ui/` and enter the secret. Do not expose this p
 
 **Manual install.** Download `meridian.zip` from [Releases](https://github.com/alekoren/meridian/releases/latest) and unpack it into the `external-ui` folder.
 
+**Update.** Restarting the core does not update the dashboard by itself. Delete the contents of the dashboard folder, then unpack the new `meridian.zip` there, or, if `external-ui-url` is set, restart the core and it downloads the new version. If another dashboard is kept in the `external-ui` folder, update by unpacking and leave its files alone: the core downloads only into an empty folder. The core's `POST /upgrade/ui` also updates, but it erases the whole `external-ui` folder, including neighbouring dashboards, and installs a different dashboard when `external-ui-url` is not set.
+
 **Next to another dashboard.** Unpack it into a `meridian` subfolder of the current `external-ui` folder and open `/ui/meridian/`. No config change or restart is needed.
+
+**Login link.** `http://address:9090/ui/?hostname=192.168.1.1&port=9090&secret=password`. The secret is removed from the address bar at once, but the link stays in the browser history, so type the secret by hand on a shared device. Write `+`, `&`, `#` and `%` in a secret as `%2B`, `%26`, `%23` and `%25`, or use only letters and digits.
 
 Tested in Chromium with Mihomo 1.19.36. Every screen was also opened in the Firefox and WebKit engines at 390, 768 and 1440 px. Physical phones and Safari itself have not been tested. Core settings changed in the panel last until the core restarts.
